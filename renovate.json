@@ -6,6 +6,7 @@
   ],
   "commitMessageAction": "update",
   "postUpdateOptions": ["gomodTidy"],
+  "gitIgnoredAuthors": ["github-actions[bot]@users.noreply.github.com"],
   "customManagers": [
     {
       "description": "Tool versions in the Makefile",
