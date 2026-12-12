@@ -35,7 +35,7 @@ type ReplicaBalancePolicyReconciler struct {
 
 // +kubebuilder:rbac:groups=shepherd.steled.github.io,resources=replicabalancepolicies,verbs=get;list;watch
 // +kubebuilder:rbac:groups=shepherd.steled.github.io,resources=replicabalancepolicies/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=longhorn.io,resources=nodes;volumes;replicas;engines,verbs=get;list;watch
+// +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=nodes;volumes;replicas;engines,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 

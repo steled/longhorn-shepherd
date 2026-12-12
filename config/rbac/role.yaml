@@ -20,17 +20,6 @@ rules:
   - create
   - patch
 - apiGroups:
-  - longhorn.io
-  resources:
-  - engines
-  - nodes
-  - replicas
-  - volumes
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
   - shepherd.steled.github.io
   resources:
   - replicabalancepolicies
@@ -46,3 +35,21 @@ rules:
   - get
   - patch
   - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: manager-role
+  namespace: longhorn
+rules:
+- apiGroups:
+  - longhorn.io
+  resources:
+  - engines
+  - nodes
+  - replicas
+  - volumes
+  verbs:
+  - get
+  - list
+  - watch

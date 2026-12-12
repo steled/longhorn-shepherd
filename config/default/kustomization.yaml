@@ -32,6 +32,47 @@ resources:
 # Allow webhook traffic from all sources.
 #- ../network-policy
 
+# The namespace transformer above moves everything to its namespace. Move the Role
+# for Longhorn's objects and its binding back to Longhorn's namespace.
+replacements:
+- source:
+    kind: Deployment
+    name: controller-manager
+    fieldPath: spec.template.spec.containers.[name=manager].env.[name=LONGHORN_NAMESPACE].value
+  targets:
+  - select:
+      kind: Role
+      name: manager-role
+    fieldPaths:
+    - metadata.namespace
+  - select:
+      kind: RoleBinding
+      name: longhorn-rolebinding
+    fieldPaths:
+    - metadata.namespace
+
+# Across namespaces kustomize does not rewrite the binding's subject either.
+- source:
+    kind: ServiceAccount
+    name: controller-manager
+    fieldPath: metadata.name
+  targets:
+  - select:
+      kind: RoleBinding
+      name: longhorn-rolebinding
+    fieldPaths:
+    - subjects.0.name
+- source:
+    kind: ServiceAccount
+    name: controller-manager
+    fieldPath: metadata.namespace
+  targets:
+  - select:
+      kind: RoleBinding
+      name: longhorn-rolebinding
+    fieldPaths:
+    - subjects.0.namespace
+
 # Uncomment the patches line if you enable Metrics
 patches:
 # [METRICS] The following patch will enable the metrics endpoint using HTTPS and the port :8443.

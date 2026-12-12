@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	longhorn "github.com/longhorn/longhorn-manager/k8s/pkg/apis/longhorn/v1beta2"
@@ -91,19 +92,41 @@ var _ = Describe("ReplicaBalancePolicy", func() {
 	})
 })
 
-// startManager runs the controller as a user bound to the generated ClusterRole
-// and returns a client with that user's permissions.
+// startManager runs the controller as a user with the generated permissions only
+// and returns a client with those permissions.
 func startManager() client.Client {
 	manifest, err := os.ReadFile(filepath.Join("..", "..", "config", "rbac", "role.yaml"))
 	Expect(err).NotTo(HaveOccurred())
-	var role rbacv1.ClusterRole
-	Expect(yaml.Unmarshal(manifest, &role)).To(Succeed())
-	Expect(k8sClient.Create(ctx, &role)).To(Succeed())
-	Expect(k8sClient.Create(ctx, &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: role.Name},
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role.Name},
-		Subjects:   []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: rbacv1.UserKind, Name: "shepherd"}},
-	})).To(Succeed())
+	subjects := []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: rbacv1.UserKind, Name: "shepherd"}}
+	roleRef := func(kind, name string) rbacv1.RoleRef {
+		return rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: kind, Name: name}
+	}
+
+	kinds := map[string]bool{}
+	for doc := range strings.SplitSeq(string(manifest), "\n---\n") {
+		var role rbacv1.Role
+		Expect(yaml.Unmarshal([]byte(doc), &role)).To(Succeed())
+		if role.Kind == "" {
+			continue
+		}
+		kind := role.Kind // Create clears it
+		kinds[kind] = true
+		meta := metav1.ObjectMeta{Name: role.Name, Namespace: role.Namespace}
+		if kind == "Role" {
+			Expect(k8sClient.Create(ctx, &role)).To(Succeed())
+			Expect(k8sClient.Create(ctx, &rbacv1.RoleBinding{
+				ObjectMeta: meta, RoleRef: roleRef(kind, role.Name), Subjects: subjects,
+			})).To(Succeed())
+			continue
+		}
+		// Longhorn's objects must only be readable in Longhorn's namespace.
+		Expect(role.Rules).NotTo(ContainElement(HaveField("APIGroups", ContainElement("longhorn.io"))))
+		Expect(k8sClient.Create(ctx, &rbacv1.ClusterRole{ObjectMeta: meta, Rules: role.Rules})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &rbacv1.ClusterRoleBinding{
+			ObjectMeta: meta, RoleRef: roleRef(kind, role.Name), Subjects: subjects,
+		})).To(Succeed())
+	}
+	Expect(kinds).To(HaveLen(2))
 	user, err := testEnv.AddUser(envtest.User{Name: "shepherd"}, nil)
 	Expect(err).NotTo(HaveOccurred())
 

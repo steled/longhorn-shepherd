@@ -66,5 +66,8 @@ make lint
 
 To try it against a cluster, install the CRD (`make install`), apply
 `config/samples/shepherd_v1alpha1_replicabalancepolicy.yaml` and run the operator with your current
-kubeconfig (`make run`). Longhorn is expected in the namespace `longhorn`; use
-`--longhorn-namespace` otherwise.
+kubeconfig (`make run`).
+
+Longhorn is expected in the namespace `longhorn`. For another one, change `LONGHORN_NAMESPACE` in
+`config/manager/manager.yaml`: the operator is started with it, and `config/default` puts the Role
+for Longhorn's objects there. When running locally, pass `--longhorn-namespace`.

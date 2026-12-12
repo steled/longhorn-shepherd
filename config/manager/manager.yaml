@@ -63,6 +63,12 @@ spec:
         args:
           - --leader-elect
           - --health-probe-bind-address=:8081
+          - --longhorn-namespace=$(LONGHORN_NAMESPACE)
+        env:
+        # The namespace Longhorn is installed in. config/default also puts the
+        # Role for Longhorn's objects there.
+        - name: LONGHORN_NAMESPACE
+          value: longhorn
         image: controller:latest
         name: manager
         ports:
