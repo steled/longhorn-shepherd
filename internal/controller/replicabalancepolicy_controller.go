@@ -25,18 +25,26 @@ import (
 // policyName is the only name the CRD allows.
 const policyName = "default"
 
-// ReplicaBalancePolicyReconciler reports how replicas are distributed and which
-// move would come next. It never writes to Longhorn or Kubernetes objects other
-// than the policy status and events.
+// ReplicaBalancePolicyReconciler reports how replicas are distributed and, with
+// dryRun off, moves them. Of Longhorn's objects it only patches volumes and
+// deletes replicas.
 type ReplicaBalancePolicyReconciler struct {
 	client.Client
+	// APIReader reads past the cache; everything is checked with it before a write.
+	APIReader         client.Reader
 	Recorder          events.EventRecorder
 	LonghornNamespace string
+
+	// unbalancedSince is only kept in memory: after a restart a move starts later.
+	// Reconciles do not run concurrently.
+	unbalancedSince time.Time
 }
 
 // +kubebuilder:rbac:groups=shepherd.steled.github.io,resources=replicabalancepolicies,verbs=get;list;watch
 // +kubebuilder:rbac:groups=shepherd.steled.github.io,resources=replicabalancepolicies/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=nodes;volumes;replicas;engines,verbs=get;list;watch
+// +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=volumes,verbs=patch
+// +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=replicas,verbs=delete
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
@@ -51,16 +59,45 @@ func CacheOptions(longhornNamespace string) cache.Options {
 	}}
 }
 
-// Reconcile computes the plan from the current objects and records it.
+// Reconcile computes the plan from the current objects, records it and, with
+// dryRun off, does at most one write towards it.
 func (r *ReplicaBalancePolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var policy shepherdv1alpha1.ReplicaBalancePolicy
 	if err := r.Get(ctx, req.NamespacedName, &policy); err != nil {
 		if apierrors.IsNotFound(err) {
 			planMetrics.set(nil)
+			r.unbalancedSince = time.Time{}
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	dryRun := policy.Spec.DryRun == nil || *policy.Spec.DryRun
 
+	state, err := r.observe(ctx, r.Client, &policy)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	plan := balance.Plan(state)
+	switch {
+	case !plan.Unbalanced:
+		r.unbalancedSince = time.Time{}
+	case r.unbalancedSince.IsZero():
+		r.unbalancedSince = state.Now
+	}
+
+	planMetrics.set(&plan)
+	if err := r.record(ctx, &policy, plan, dryRun); err != nil {
+		return ctrl.Result{}, err
+	}
+	if !dryRun && (plan.Move != nil || plan.Step != nil) {
+		if err := r.act(ctx, &policy, plan); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	return ctrl.Result{RequeueAfter: plan.RequeueAfter}, nil
+}
+
+// observe reads everything a decision is based on.
+func (r *ReplicaBalancePolicyReconciler) observe(ctx context.Context, reader client.Reader, policy *shepherdv1alpha1.ReplicaBalancePolicy) (balance.State, error) {
 	var (
 		kubeNodes corev1.NodeList
 		nodes     longhorn.NodeList
@@ -68,12 +105,12 @@ func (r *ReplicaBalancePolicyReconciler) Reconcile(ctx context.Context, req ctrl
 		replicas  longhorn.ReplicaList
 		engines   longhorn.EngineList
 	)
-	if err := r.List(ctx, &kubeNodes); err != nil {
-		return ctrl.Result{}, err
+	if err := reader.List(ctx, &kubeNodes); err != nil {
+		return balance.State{}, err
 	}
 	for _, list := range []client.ObjectList{&nodes, &volumes, &replicas, &engines} {
-		if err := r.List(ctx, list, client.InNamespace(r.LonghornNamespace)); err != nil {
-			return ctrl.Result{}, err
+		if err := reader.List(ctx, list, client.InNamespace(r.LonghornNamespace)); err != nil {
+			return balance.State{}, err
 		}
 	}
 
@@ -81,26 +118,21 @@ func (r *ReplicaBalancePolicyReconciler) Reconcile(ctx context.Context, req ctrl
 	if policy.Spec.StabilizationWindow != nil {
 		window = policy.Spec.StabilizationWindow.Duration
 	}
-	plan := balance.Plan(balance.State{
+	return balance.State{
 		Now:                 time.Now(),
 		StabilizationWindow: window,
 		MaxSkew:             int(policy.Spec.MaxSkew),
+		UnbalancedSince:     r.unbalancedSince,
 		KubeNodes:           kubeNodes.Items,
 		Nodes:               nodes.Items,
 		Volumes:             volumes.Items,
 		Replicas:            replicas.Items,
 		Engines:             engines.Items,
-	})
-
-	planMetrics.set(&plan)
-	if err := r.record(ctx, &policy, plan); err != nil {
-		return ctrl.Result{}, err
-	}
-	return ctrl.Result{RequeueAfter: plan.RequeueAfter}, nil
+	}, nil
 }
 
 // record writes the plan to the status and emits an event for a new move.
-func (r *ReplicaBalancePolicyReconciler) record(ctx context.Context, policy *shepherdv1alpha1.ReplicaBalancePolicy, plan balance.Result) error {
+func (r *ReplicaBalancePolicyReconciler) record(ctx context.Context, policy *shepherdv1alpha1.ReplicaBalancePolicy, plan balance.Result, dryRun bool) error {
 	old := policy.Status.DeepCopy()
 	status := &policy.Status
 
@@ -115,11 +147,18 @@ func (r *ReplicaBalancePolicyReconciler) record(ctx context.Context, policy *she
 		status.PlannedMove = &shepherdv1alpha1.PlannedMove{Volume: m.Volume, From: m.From, To: m.To}
 		planned = metav1.ConditionTrue
 	}
+	message := plan.Message
+	switch {
+	case dryRun && plan.Reason == balance.ReasonMoveInProgress:
+		message += " (paused, dry run)"
+	case dryRun && plan.Move != nil:
+		message += " (dry run)"
+	}
 	meta.SetStatusCondition(&status.Conditions, metav1.Condition{
 		Type:               shepherdv1alpha1.ConditionMovePlanned,
 		Status:             planned,
 		Reason:             string(plan.Reason),
-		Message:            plan.Message,
+		Message:            message,
 		ObservedGeneration: policy.Generation,
 	})
 
@@ -130,7 +169,7 @@ func (r *ReplicaBalancePolicyReconciler) record(ctx context.Context, policy *she
 		return err
 	}
 	if status.PlannedMove != nil && !equality.Semantic.DeepEqual(old.PlannedMove, status.PlannedMove) {
-		r.Recorder.Eventf(policy, nil, corev1.EventTypeNormal, string(plan.Reason), "Plan", "%s (dry run)", plan.Message)
+		r.Recorder.Eventf(policy, nil, corev1.EventTypeNormal, string(plan.Reason), "Plan", "%s", message)
 	}
 	return nil
 }

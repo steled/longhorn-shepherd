@@ -47,9 +47,25 @@ rules:
   resources:
   - engines
   - nodes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - longhorn.io
+  resources:
   - replicas
+  verbs:
+  - delete
+  - get
+  - list
+  - watch
+- apiGroups:
+  - longhorn.io
+  resources:
   - volumes
   verbs:
   - get
   - list
+  - patch
   - watch

@@ -6,8 +6,9 @@ are rebuilt on the remaining nodes. After it returns it stays empty: `replica-au
 per volume, not across the cluster. longhorn-shepherd looks at the whole cluster.
 
 > [!NOTE]
-> The current version only **observes**. It reports the distribution and the next move it would make,
-> and has no permission to change any Longhorn object.
+> By default the operator only **reports** the distribution and the next move it would make
+> (`dryRun: true`). With `dryRun: false` it moves replicas. Its only write permissions on Longhorn
+> objects are patching volumes and deleting replicas.
 
 ## Install
 
@@ -28,8 +29,8 @@ kind: ReplicaBalancePolicy
 metadata:
   name: default
 spec:
-  dryRun: true              # only true is supported so far
-  stabilizationWindow: 30m  # all nodes Ready and schedulable for this long
+  dryRun: true              # false: move replicas
+  stabilizationWindow: 30m  # nodes Ready and schedulable, and the imbalance present, for this long
   maxSkew: 1                # tolerated difference in replica count between nodes
   maxConcurrentMoves: 1     # only 1 is supported so far
 ```
@@ -41,15 +42,38 @@ reported as an Event. The reason of the `MovePlanned` condition says why nothing
 |--------|---------|
 | `Balanced` | the difference between nodes is within `maxSkew` |
 | `NodeNotReady` | a node is not Ready, cordoned or not schedulable |
-| `Stabilizing` | all nodes are fine, but not yet for `stabilizationWindow` |
+| `Stabilizing` | the nodes have not been fine, or the imbalance has not lasted, for `stabilizationWindow` |
 | `RebuildInProgress` | a replica is being rebuilt |
 | `VolumeNotHealthy` | a volume that is not detached is not `healthy` |
-| `MoveInProgress` | a volume is marked as being moved by the operator |
+| `MoveInProgress` | a volume is marked as being moved; the message says what it is waiting for |
 | `NoCandidate` | unbalanced, but no volume can be moved |
 | `TargetDiskNotSchedulable` | unbalanced, but no least loaded node has a schedulable disk |
 
 A move takes a volume with two replicas from a most loaded node to a least loaded node. Detached
-volumes and their replicas are ignored.
+volumes and their replicas are ignored. A move starts only after the imbalance has lasted for
+`stabilizationWindow`, so that restarting a workload does not start one. The operator keeps that time
+in memory: after a restart it waits again.
+
+## Moving replicas
+
+With `dryRun: false` the operator moves one volume at a time:
+
+1. It sets `numberOfReplicas` to 3 and marks the volume with the annotation
+   `shepherd.steled.github.io/move-from`, in one write. Longhorn builds the third replica.
+2. Once all three replicas are healthy, it sets `numberOfReplicas` back to 2.
+3. It deletes the replica on the source node, only if two healthy replicas remain on other nodes.
+4. It removes the annotation.
+
+Each step follows from the objects, so a restarted operator continues where it was. Volumes without
+the annotation that have three replicas are left alone.
+
+- While a node is not Ready or not schedulable, or the volume is detached, the move waits.
+- If Longhorn finds no place for the third replica, or that replica is lost, the move is aborted and
+  the volume has two replicas again. The next attempt is made after `stabilizationWindow`.
+- Setting `dryRun: true` pauses a running move. The volume may keep three replicas until it is set to
+  `false` again.
+
+The moves are reported as Events `MoveStarted`, `ReplicaRemoved`, `MoveFinished` and `MoveAborted`.
 
 ## Metrics
 
@@ -68,6 +92,9 @@ With the VictoriaMetrics operator, `metrics.vmServiceScrape.enabled` creates the
 ## Requirements and limitations
 
 - Developed against Longhorn v1.13.0.
+- Moving requires Longhorn's `replica-auto-balance` to be `disabled` and
+  `replica-soft-anti-affinity` to be `false`; the operator does not check these settings.
+- Volumes with data locality are not moved.
 - Longhorn's `disable-scheduling-on-cordoned-node` has to be `true` (the default). Kubernetes does
   not record when a node was uncordoned, so the stabilization window relies on Longhorn's node
   condition.

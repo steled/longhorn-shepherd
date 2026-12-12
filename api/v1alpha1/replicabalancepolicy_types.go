@@ -7,14 +7,14 @@ import (
 
 // ReplicaBalancePolicySpec defines how Longhorn replicas are to be balanced across nodes.
 type ReplicaBalancePolicySpec struct {
-	// dryRun only reports the next move without changing any Longhorn object.
-	// This version of the operator supports nothing else.
+	// dryRun only reports the next move without changing any Longhorn object. A
+	// move that is already in progress is paused.
 	// +kubebuilder:default=true
-	// +kubebuilder:validation:XValidation:rule="self",message="only dryRun: true is supported"
 	// +optional
 	DryRun *bool `json:"dryRun,omitempty"`
 
-	// stabilizationWindow is how long all nodes must have been Ready and schedulable.
+	// stabilizationWindow is how long all nodes must have been Ready and
+	// schedulable, and how long the imbalance must have lasted, before a move starts.
 	// +kubebuilder:default="30m"
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(s|m|h))+$`
