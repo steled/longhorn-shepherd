@@ -1,0 +1,301 @@
+// Package balance decides which Longhorn replica should be moved next. It only
+// reads the objects it is given and keeps no state, so a restarted operator
+// reaches the same decision.
+package balance
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"time"
+
+	longhorn "github.com/longhorn/longhorn-manager/k8s/pkg/apis/longhorn/v1beta2"
+	corev1 "k8s.io/api/core/v1"
+)
+
+// AnnotationMoveFrom marks a volume the operator is moving and names the source
+// node. It tells such a volume apart from one somebody else set to 3 replicas.
+const AnnotationMoveFrom = "shepherd.steled.github.io/move-from"
+
+// replicasPerVolume is the only replica count the operator moves.
+const replicasPerVolume = 2
+
+// Reason says why a move is or is not planned.
+type Reason string
+
+const (
+	ReasonMovePlanned       Reason = "MovePlanned"
+	ReasonBalanced          Reason = "Balanced"
+	ReasonMoveInProgress    Reason = "MoveInProgress"
+	ReasonNodeNotReady      Reason = "NodeNotReady"
+	ReasonStabilizing       Reason = "Stabilizing"
+	ReasonRebuildInProgress Reason = "RebuildInProgress"
+	ReasonVolumeNotHealthy  Reason = "VolumeNotHealthy"
+	ReasonNoCandidate       Reason = "NoCandidate"
+
+	ReasonTargetDiskNotSchedulable Reason = "TargetDiskNotSchedulable"
+)
+
+// State is everything a decision is based on.
+type State struct {
+	Now                 time.Time
+	StabilizationWindow time.Duration
+	MaxSkew             int
+
+	KubeNodes []corev1.Node
+	Nodes     []longhorn.Node
+	Volumes   []longhorn.Volume
+	Replicas  []longhorn.Replica
+	Engines   []longhorn.Engine
+}
+
+// Move moves one replica of a volume from one node to another.
+type Move struct {
+	Volume, From, To string
+}
+
+// NodeCount is the number of replicas of attached volumes on a node.
+type NodeCount struct {
+	Node     string
+	Replicas int
+}
+
+// Result is the outcome of Plan.
+type Result struct {
+	Reason  Reason
+	Message string
+	// Move is set if Reason is ReasonMovePlanned.
+	Move *Move
+	// Counts is sorted by node name and always set.
+	Counts []NodeCount
+	// RequeueAfter is set if time alone will change the result.
+	RequeueAfter time.Duration
+}
+
+// Plan returns the next move, or why there is none.
+func Plan(s State) Result {
+	volumes := slices.Clone(s.Volumes)
+	slices.SortFunc(volumes, func(a, b longhorn.Volume) int { return cmp.Compare(a.Name, b.Name) })
+
+	// Volumes that are not detached: their replicas count and their health matters.
+	active := map[string]bool{}
+	for _, v := range volumes {
+		if v.Status.State != longhorn.VolumeStateDetached {
+			active[v.Name] = true
+		}
+	}
+	placed, counts := placement(s.Nodes, s.Replicas, active)
+
+	res := blocker(s, volumes, active)
+	if res.Reason == "" {
+		res = nextMove(s, volumes, active, placed, counts)
+	}
+	res.Counts = counts
+	return res
+}
+
+func because(reason Reason, format string, args ...any) Result {
+	return Result{Reason: reason, Message: fmt.Sprintf(format, args...)}
+}
+
+// placement returns on which nodes each active volume has a running replica, and
+// the number of such replicas per node, sorted by node name.
+func placement(nodes []longhorn.Node, replicas []longhorn.Replica, active map[string]bool) (map[string]map[string]bool, []NodeCount) {
+	placed := map[string]map[string]bool{}
+	count := map[string]int{}
+	for _, n := range nodes {
+		count[n.Name] = 0
+	}
+	for _, r := range replicas {
+		v, node := r.Spec.VolumeName, r.Spec.NodeID
+		if !active[v] || node == "" || r.Status.CurrentState != longhorn.InstanceStateRunning {
+			continue
+		}
+		if placed[v] == nil {
+			placed[v] = map[string]bool{}
+		}
+		placed[v][node] = true
+		count[node]++
+	}
+
+	counts := make([]NodeCount, 0, len(count))
+	for node, n := range count {
+		counts = append(counts, NodeCount{Node: node, Replicas: n})
+	}
+	slices.SortFunc(counts, func(a, b NodeCount) int { return cmp.Compare(a.Node, b.Node) })
+	return placed, counts
+}
+
+// blocker returns why nothing may be moved right now. Its Reason is empty if
+// the cluster is in a state that allows a move.
+func blocker(s State, volumes []longhorn.Volume, active map[string]bool) Result {
+	// A move in progress comes first: the volume is expected to be degraded then.
+	for _, v := range volumes {
+		if from, ok := v.Annotations[AnnotationMoveFrom]; ok {
+			return because(ReasonMoveInProgress, "volume %s is being moved away from node %s", v.Name, from)
+		}
+	}
+
+	if len(s.Nodes) == 0 {
+		// Most likely the wrong namespace; do not report this as balanced.
+		return because(ReasonNodeNotReady, "no Longhorn nodes found")
+	}
+	stableSince, problem := nodesStableSince(s.KubeNodes, s.Nodes)
+	if problem != "" {
+		return because(ReasonNodeNotReady, "%s", problem)
+	}
+	if until := stableSince.Add(s.StabilizationWindow); s.Now.Before(until) {
+		res := because(ReasonStabilizing, "waiting until %s for all nodes to stay ready", until.UTC().Format(time.RFC3339))
+		res.RequeueAfter = until.Sub(s.Now)
+		return res
+	}
+	if v := rebuildingVolume(active, s.Replicas, s.Engines); v != "" {
+		return because(ReasonRebuildInProgress, "volume %s is rebuilding a replica", v)
+	}
+	for _, v := range volumes {
+		if !active[v.Name] {
+			continue
+		}
+		if v.Status.State != longhorn.VolumeStateAttached || v.Status.Robustness != longhorn.VolumeRobustnessHealthy {
+			return because(ReasonVolumeNotHealthy, "volume %s is %s and %s", v.Name, v.Status.State, v.Status.Robustness)
+		}
+	}
+	return Result{}
+}
+
+// nextMove picks a volume to move from a most loaded to a least loaded node.
+// Only the target needs a schedulable disk: a full node is one to move replicas
+// away from.
+func nextMove(s State, volumes []longhorn.Volume, active map[string]bool, placed map[string]map[string]bool, counts []NodeCount) Result {
+	byLoad := slices.Clone(counts)
+	slices.SortStableFunc(byLoad, func(a, b NodeCount) int { return cmp.Compare(a.Replicas, b.Replicas) })
+	lowest, highest := byLoad[0].Replicas, byLoad[len(byLoad)-1].Replicas
+	if highest-lowest <= s.MaxSkew {
+		return because(ReasonBalanced, "skew %d is within maxSkew %d", highest-lowest, s.MaxSkew)
+	}
+
+	targets := map[string]bool{}
+	for _, n := range s.Nodes {
+		if hasSchedulableDisk(n) {
+			targets[n.Name] = true
+		}
+	}
+	if !slices.ContainsFunc(byLoad, func(n NodeCount) bool { return n.Replicas == lowest && targets[n.Node] }) {
+		return because(ReasonTargetDiskNotSchedulable, "skew is %d, but no least loaded node has a schedulable disk", highest-lowest)
+	}
+
+	for _, from := range byLoad {
+		if from.Replicas != highest {
+			continue
+		}
+		for _, to := range byLoad {
+			if to.Replicas != lowest || !targets[to.Node] {
+				continue
+			}
+			for _, v := range volumes {
+				if active[v.Name] && v.Spec.NumberOfReplicas == replicasPerVolume &&
+					placed[v.Name][from.Node] && !placed[v.Name][to.Node] {
+					res := because(ReasonMovePlanned, "move a replica of volume %s from %s to %s", v.Name, from.Node, to.Node)
+					res.Move = &Move{Volume: v.Name, From: from.Node, To: to.Node}
+					return res
+				}
+			}
+		}
+	}
+	return because(ReasonNoCandidate, "skew is %d, but no volume can be moved", highest-lowest)
+}
+
+// nodesStableSince returns the time since which all nodes have been ready and
+// schedulable, or a description of the first node that is not.
+//
+// Kubernetes keeps no timestamp for uncordoning. Longhorn's Schedulable
+// condition covers that as long as disable-scheduling-on-cordoned-node is true.
+func nodesStableSince(kubeNodes []corev1.Node, nodes []longhorn.Node) (time.Time, string) {
+	var since time.Time
+	later := func(t time.Time) {
+		if t.After(since) {
+			since = t
+		}
+	}
+
+	for _, n := range kubeNodes {
+		if n.Spec.Unschedulable {
+			return since, fmt.Sprintf("node %s is cordoned", n.Name)
+		}
+		i := slices.IndexFunc(n.Status.Conditions, func(c corev1.NodeCondition) bool { return c.Type == corev1.NodeReady })
+		if i < 0 || n.Status.Conditions[i].Status != corev1.ConditionTrue {
+			return since, fmt.Sprintf("node %s is not ready", n.Name)
+		}
+		later(n.Status.Conditions[i].LastTransitionTime.Time)
+	}
+
+	for _, n := range nodes {
+		if !n.Spec.AllowScheduling || n.Spec.EvictionRequested {
+			return since, fmt.Sprintf("scheduling is disabled on Longhorn node %s", n.Name)
+		}
+		for _, t := range []string{longhorn.NodeConditionTypeReady, longhorn.NodeConditionTypeSchedulable} {
+			at, ok := trueSince(n.Status.Conditions, t)
+			if !ok {
+				return since, fmt.Sprintf("Longhorn node %s: condition %s is not True", n.Name, t)
+			}
+			later(at)
+		}
+	}
+	return since, ""
+}
+
+// hasSchedulableDisk reports whether Longhorn can place a new replica on the node.
+func hasSchedulableDisk(n longhorn.Node) bool {
+	for name, disk := range n.Spec.Disks {
+		status := n.Status.DiskStatus[name]
+		if !disk.AllowScheduling || disk.EvictionRequested || status == nil {
+			continue
+		}
+		_, ready := trueSince(status.Conditions, longhorn.DiskConditionTypeReady)
+		_, schedulable := trueSince(status.Conditions, longhorn.DiskConditionTypeSchedulable)
+		if ready && schedulable {
+			return true
+		}
+	}
+	return false
+}
+
+// trueSince returns when the condition became True.
+func trueSince(conditions []longhorn.Condition, conditionType string) (time.Time, bool) {
+	for _, c := range conditions {
+		if c.Type == conditionType && c.Status == longhorn.ConditionStatusTrue {
+			at, err := time.Parse(time.RFC3339, c.LastTransitionTime)
+			return at, err == nil
+		}
+	}
+	return time.Time{}, false
+}
+
+// rebuildingVolume returns the first active volume, by name, with a replica
+// that is being rebuilt, or "".
+func rebuildingVolume(active map[string]bool, replicas []longhorn.Replica, engines []longhorn.Engine) string {
+	var found []string
+	for _, r := range replicas {
+		// Longhorn clears healthyAt before a rebuild.
+		if r.Spec.HealthyAt == "" && r.Spec.FailedAt == "" {
+			found = append(found, r.Spec.VolumeName)
+		}
+	}
+	for _, e := range engines {
+		for _, mode := range e.Status.ReplicaModeMap {
+			if mode == longhorn.ReplicaModeWO {
+				found = append(found, e.Spec.VolumeName)
+			}
+		}
+		for _, status := range e.Status.RebuildStatus {
+			if status != nil && status.IsRebuilding {
+				found = append(found, e.Spec.VolumeName)
+			}
+		}
+	}
+	found = slices.DeleteFunc(found, func(v string) bool { return !active[v] })
+	if len(found) == 0 {
+		return ""
+	}
+	return slices.Min(found)
+}
