@@ -1,0 +1,105 @@
+package controller
+
+import (
+	"context"
+	"time"
+
+	longhorn "github.com/longhorn/longhorn-manager/k8s/pkg/apis/longhorn/v1beta2"
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	shepherdv1alpha1 "github.com/steled/longhorn-shepherd/api/v1alpha1"
+	"github.com/steled/longhorn-shepherd/internal/balance"
+)
+
+// act does the one write the plan asks for, if the same decision follows from
+// objects read past the cache.
+func (r *ReplicaBalancePolicyReconciler) act(ctx context.Context, policy *shepherdv1alpha1.ReplicaBalancePolicy, plan balance.Result) error {
+	state, err := r.observe(ctx, r.APIReader, policy)
+	if err != nil {
+		return err
+	}
+	fresh := balance.Plan(state)
+
+	switch {
+	case plan.Move != nil && fresh.Move != nil && *plan.Move == *fresh.Move:
+		m := *plan.Move
+		return r.patchVolume(ctx, policy, state, m.Volume, "MoveStarted", fresh.Message, func(v *longhorn.Volume) {
+			if v.Annotations == nil {
+				v.Annotations = map[string]string{}
+			}
+			// One patch: there is never a third replica without the mark.
+			v.Annotations[balance.AnnotationMoveFrom] = m.From
+			v.Spec.NumberOfReplicas++
+		})
+	case plan.Step != nil && fresh.Step != nil && *plan.Step == *fresh.Step:
+		return r.step(ctx, policy, state, *fresh.Step, fresh.Message)
+	}
+	// The cache is behind; its next update triggers another reconcile.
+	return nil
+}
+
+func (r *ReplicaBalancePolicyReconciler) step(ctx context.Context, policy *shepherdv1alpha1.ReplicaBalancePolicy, state balance.State, step balance.Step, message string) error {
+	switch step.Action {
+	case balance.ActionScaleDown:
+		return r.patchVolume(ctx, policy, state, step.Volume, "", message, func(v *longhorn.Volume) {
+			v.Spec.NumberOfReplicas--
+		})
+	case balance.ActionDeleteReplica:
+		for _, replica := range state.Replicas {
+			if replica.Name != step.Replica {
+				continue
+			}
+			// Delete exactly the replica that was checked.
+			err := r.Delete(ctx, &replica, client.Preconditions{UID: &replica.UID, ResourceVersion: &replica.ResourceVersion})
+			if err != nil {
+				return err
+			}
+			r.event(policy, corev1.EventTypeNormal, "ReplicaRemoved", message)
+		}
+		return nil
+	case balance.ActionFinish:
+		return r.patchVolume(ctx, policy, state, step.Volume, "MoveFinished", message, func(v *longhorn.Volume) {
+			delete(v.Annotations, balance.AnnotationMoveFrom)
+		})
+	case balance.ActionAbort:
+		// Wait a whole window before trying again.
+		r.unbalancedSince = time.Now()
+		return r.patchVolume(ctx, policy, state, step.Volume, "MoveAborted", message, func(v *longhorn.Volume) {
+			delete(v.Annotations, balance.AnnotationMoveFrom)
+			if v.Spec.NumberOfReplicas == 3 {
+				v.Spec.NumberOfReplicas = 2
+			}
+		})
+	}
+	return nil
+}
+
+// patchVolume changes a volume, unless it was changed since it was read. It only
+// sends the changed fields, so that fields of a newer Longhorn are kept.
+func (r *ReplicaBalancePolicyReconciler) patchVolume(ctx context.Context, policy *shepherdv1alpha1.ReplicaBalancePolicy,
+	state balance.State, name, reason, message string, change func(*longhorn.Volume),
+) error {
+	for _, v := range state.Volumes {
+		if v.Name != name {
+			continue
+		}
+		before := v.DeepCopy()
+		change(&v)
+		if err := r.Patch(ctx, &v, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
+			return err
+		}
+		if reason != "" {
+			eventType := corev1.EventTypeNormal
+			if reason == "MoveAborted" {
+				eventType = corev1.EventTypeWarning
+			}
+			r.event(policy, eventType, reason, message)
+		}
+	}
+	return nil
+}
+
+func (r *ReplicaBalancePolicyReconciler) event(policy *shepherdv1alpha1.ReplicaBalancePolicy, eventType, reason, message string) {
+	r.Recorder.Eventf(policy, nil, eventType, reason, "Move", "%s", message)
+}

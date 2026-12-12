@@ -176,6 +176,7 @@ func main() {
 
 	if err := (&controller.ReplicaBalancePolicyReconciler{
 		Client:            mgr.GetClient(),
+		APIReader:         mgr.GetAPIReader(),
 		Recorder:          mgr.GetEventRecorder("longhorn-shepherd"),
 		LonghornNamespace: longhornNamespace,
 	}).SetupWithManager(mgr); err != nil {

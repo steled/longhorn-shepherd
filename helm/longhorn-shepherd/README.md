@@ -52,9 +52,10 @@ after an upgrade that changes it.
 | podAnnotations | object | `{}` | Annotations to add to the pod |
 | podLabels | object | `{}` | Labels to add to the pod |
 | podSecurityContext | object | `{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}` | Pod-level security context |
+| policy.dryRun | bool | `true` | Only report the next move. Set to `false` to let the operator move replicas |
 | policy.enabled | bool | `true` | Create the ReplicaBalancePolicy `default` |
 | policy.maxSkew | int | `1` | Tolerated difference in replica count between nodes |
-| policy.stabilizationWindow | string | `"30m"` | How long all nodes must have been Ready and schedulable |
+| policy.stabilizationWindow | string | `"30m"` | How long all nodes must have been Ready and schedulable, and how long the imbalance must have lasted |
 | replicaCount | int | `1` | Number of pod replicas; only the elected leader is active |
 | resources | object | `{"limits":{"cpu":"500m","memory":"128Mi"},"requests":{"cpu":"10m","memory":"64Mi"}}` | CPU/memory resource requests and limits |
 | securityContext | object | `{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true}` | Container-level security context |

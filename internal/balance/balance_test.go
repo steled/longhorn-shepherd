@@ -17,13 +17,15 @@ const (
 	n1 = "node-1"
 	n2 = "node-2"
 	n3 = "node-3"
+
+	secondVolume = "vol-01"
 )
 
 // cluster returns three nodes that have been ready for a day and one attached,
 // healthy volume per entry of placement, with replicas on the given nodes.
 func cluster(placement ...[]string) State {
 	since := now.Add(-24 * time.Hour)
-	s := State{Now: now, StabilizationWindow: 30 * time.Minute, MaxSkew: 1}
+	s := State{Now: now, StabilizationWindow: 30 * time.Minute, MaxSkew: 1, UnbalancedSince: since}
 	for _, name := range []string{n1, n2, n3} {
 		s.KubeNodes = append(s.KubeNodes, kubeNode(name, since))
 		s.Nodes = append(s.Nodes, longhornNode(name, since))
@@ -297,7 +299,7 @@ func TestPlan(t *testing.T) {
 				return s
 			},
 			want: ReasonMovePlanned,
-			move: &Move{Volume: "vol-01", From: n1, To: n2},
+			move: &Move{Volume: secondVolume, From: n1, To: n2},
 		},
 		{
 			name: "no volume can be moved",
@@ -328,7 +330,7 @@ func TestPlan(t *testing.T) {
 				return s
 			},
 			want: ReasonMovePlanned,
-			move: &Move{Volume: "vol-01", From: n1, To: n2},
+			move: &Move{Volume: secondVolume, From: n1, To: n2},
 		},
 	}
 
@@ -343,6 +345,41 @@ func TestPlan(t *testing.T) {
 				t.Errorf("unexpected move %+v", *got.Move)
 			case tt.move != nil && (got.Move == nil || *got.Move != *tt.move):
 				t.Errorf("move = %+v, want %+v", got.Move, *tt.move)
+			}
+		})
+	}
+}
+
+func TestImbalanceHasToPersist(t *testing.T) {
+	for name, since := range map[string]time.Time{"just seen": {}, "ten minutes ago": now.Add(-10 * time.Minute)} {
+		t.Run(name, func(t *testing.T) {
+			s := oneNodeEmpty()
+			s.UnbalancedSince = since
+			got := Plan(s)
+			if got.Reason != ReasonStabilizing || got.Move != nil || !got.Unbalanced {
+				t.Fatalf("got %+v", got)
+			}
+			s.Now = s.Now.Add(got.RequeueAfter)
+			if s.UnbalancedSince.IsZero() {
+				s.UnbalancedSince = now
+			}
+			if got := Plan(s); got.Reason != ReasonMovePlanned {
+				t.Errorf("after the window: %s (%s)", got.Reason, got.Message)
+			}
+		})
+	}
+}
+
+func TestVolumesThatAreNotMoved(t *testing.T) {
+	for name, change := range map[string]func(*longhorn.Volume){
+		"data locality": func(v *longhorn.Volume) { v.Spec.DataLocality = longhorn.DataLocalityBestEffort },
+		"migrating":     func(v *longhorn.Volume) { v.Spec.MigrationNodeID = n2 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := oneNodeEmpty()
+			change(&s.Volumes[0])
+			if got := Plan(s); got.Move == nil || got.Move.Volume != secondVolume {
+				t.Errorf("got %+v", got)
 			}
 		})
 	}

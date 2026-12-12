@@ -58,12 +58,9 @@ spec:
               dryRun:
                 default: true
                 description: |-
-                  dryRun only reports the next move without changing any Longhorn object.
-                  This version of the operator supports nothing else.
+                  dryRun only reports the next move without changing any Longhorn object. A
+                  move that is already in progress is paused.
                 type: boolean
-                x-kubernetes-validations:
-                - message: 'only dryRun: true is supported'
-                  rule: self
               maxConcurrentMoves:
                 default: 1
                 description: |-
@@ -82,8 +79,9 @@ spec:
                 type: integer
               stabilizationWindow:
                 default: 30m
-                description: stabilizationWindow is how long all nodes must have been
-                  Ready and schedulable.
+                description: |-
+                  stabilizationWindow is how long all nodes must have been Ready and
+                  schedulable, and how long the imbalance must have lasted, before a move starts.
                 pattern: ^([0-9]+(\.[0-9]+)?(s|m|h))+$
                 type: string
             type: object

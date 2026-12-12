@@ -16,44 +16,53 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/yaml"
 
 	shepherdv1alpha1 "github.com/steled/longhorn-shepherd/api/v1alpha1"
+	"github.com/steled/longhorn-shepherd/internal/balance"
 )
+
+const firstVolume = "vol-a"
 
 var _ = Describe("ReplicaBalancePolicy", func() {
 	It("rejects what this version does not support", func() {
-		no := false
 		for _, policy := range []*shepherdv1alpha1.ReplicaBalancePolicy{
 			{ObjectMeta: metav1.ObjectMeta{Name: "other"}},
-			{ObjectMeta: metav1.ObjectMeta{Name: policyName}, Spec: shepherdv1alpha1.ReplicaBalancePolicySpec{DryRun: &no}},
 			{ObjectMeta: metav1.ObjectMeta{Name: policyName}, Spec: shepherdv1alpha1.ReplicaBalancePolicySpec{MaxConcurrentMoves: 2}},
 		} {
 			Expect(apierrors.IsInvalid(k8sClient.Create(ctx, policy))).To(BeTrue(), "%+v", policy)
 		}
 	})
 
-	// Runs the controller with nothing but the generated ClusterRole.
-	It("reports the next move without permission to change Longhorn objects", func() {
+	It("defaults to a dry run with a 30 minute window", func() {
+		policy := &shepherdv1alpha1.ReplicaBalancePolicy{ObjectMeta: metav1.ObjectMeta{Name: policyName}}
+		Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+		DeferCleanup(deleteAll)
+		Expect(*policy.Spec.DryRun).To(BeTrue())
+		Expect(policy.Spec.StabilizationWindow.Duration).To(Equal(30 * time.Minute))
+		Expect(policy.Spec.MaxSkew).To(BeEquivalentTo(1))
+	})
+
+	// Runs the controller with nothing but the generated roles.
+	It("only reports the next move in a dry run", func() {
+		DeferCleanup(deleteAll)
 		asController := startManager()
 
 		const full, empty = "node-1", "node-2"
 		createNode(full)
 		createNode(empty)
-		createVolume("vol-a", full)
+		createVolume(firstVolume, full)
 		createVolume("vol-b", full)
 
-		policy := &shepherdv1alpha1.ReplicaBalancePolicy{ObjectMeta: metav1.ObjectMeta{Name: policyName}}
-		Expect(k8sClient.Create(ctx, policy)).To(Succeed())
-		Expect(*policy.Spec.DryRun).To(BeTrue())
-		Expect(policy.Spec.StabilizationWindow.Duration).To(Equal(30 * time.Minute))
-		Expect(policy.Spec.MaxSkew).To(BeEquivalentTo(1))
+		policy := newPolicy(true)
 
 		get := func(g Gomega) shepherdv1alpha1.ReplicaBalancePolicyStatus {
 			var current shepherdv1alpha1.ReplicaBalancePolicy
@@ -62,7 +71,7 @@ var _ = Describe("ReplicaBalancePolicy", func() {
 		}
 		Eventually(func(g Gomega) {
 			status := get(g)
-			g.Expect(status.PlannedMove).To(Equal(&shepherdv1alpha1.PlannedMove{Volume: "vol-a", From: full, To: empty}))
+			g.Expect(status.PlannedMove).To(Equal(&shepherdv1alpha1.PlannedMove{Volume: firstVolume, From: full, To: empty}))
 			g.Expect(status.Nodes).To(Equal([]shepherdv1alpha1.NodeReplicas{{Name: full, Replicas: 2}, {Name: empty}}))
 		}).Should(Succeed())
 
@@ -81,9 +90,15 @@ longhorn_shepherd_replica_skew 2
 `), "longhorn_shepherd_replica_skew")
 		}).Should(Succeed())
 
-		By("reacting to a change of a Longhorn object")
 		var volume longhorn.Volume
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: "vol-a"}, &volume)).To(Succeed())
+		Consistently(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: firstVolume}, &volume)).To(Succeed())
+			g.Expect(volume.Annotations).To(BeEmpty())
+			g.Expect(volume.Spec.NumberOfReplicas).To(Equal(2))
+		}, "1s").Should(Succeed())
+
+		By("reacting to a change of a Longhorn object")
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: firstVolume}, &volume)).To(Succeed())
 		volume.Status.Robustness = longhorn.VolumeRobustnessDegraded
 		Expect(k8sClient.Status().Update(ctx, &volume)).To(Succeed())
 		Eventually(func(g Gomega) {
@@ -92,19 +107,162 @@ longhorn_shepherd_replica_skew 2
 			g.Expect(status.Conditions).To(ContainElement(HaveField("Reason", "VolumeNotHealthy")))
 		}).Should(Succeed())
 
+		var replica longhorn.Replica
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: "vol-a-node-1"}, &replica)).To(Succeed())
+		var node longhorn.Node
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: full}, &node)).To(Succeed())
+		patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"a":"b"}}}`))
+
+		// Patching volumes and deleting replicas is all it may do.
+		Expect(asController.Patch(ctx, volume.DeepCopy(), patch, client.DryRunAll)).To(Succeed())
+		Expect(asController.Delete(ctx, replica.DeepCopy(), client.DryRunAll)).To(Succeed())
 		for what, err := range map[string]error{
-			"update":        asController.Update(ctx, &volume),
-			"status update": asController.Status().Update(ctx, &volume),
-			"delete":        asController.Delete(ctx, &volume),
+			"volume update":        asController.Update(ctx, &volume),
+			"volume status update": asController.Status().Update(ctx, &volume),
+			"volume delete":        asController.Delete(ctx, &volume),
+			"replica update":       asController.Update(ctx, &replica),
+			"replica patch":        asController.Patch(ctx, replica.DeepCopy(), patch),
+			"node patch":           asController.Patch(ctx, node.DeepCopy(), patch),
 		} {
-			Expect(apierrors.IsForbidden(err)).To(BeTrue(), "%s of a volume: %v", what, err)
+			Expect(apierrors.IsForbidden(err)).To(BeTrue(), "%s: %v", what, err)
 		}
+	})
+
+	// envtest runs no Longhorn, so the test does what Longhorn would do.
+	It("moves a replica, also across a restart", func() {
+		DeferCleanup(deleteAll)
+		const full, other, empty = "node-1", "node-3", "node-2"
+		for _, node := range []string{full, other, empty} {
+			createNode(node)
+		}
+		createVolume(firstVolume, full, other)
+		createVolume("vol-b", full, other)
+		key := func(name string) client.ObjectKey {
+			return client.ObjectKey{Namespace: longhornNamespace, Name: name}
+		}
+		volume := func(g Gomega) longhorn.Volume {
+			var v longhorn.Volume
+			g.Expect(k8sClient.Get(ctx, key(firstVolume), &v)).To(Succeed())
+			return v
+		}
+
+		stopFirst := func() {}
+		startManager(func(stop func()) { stopFirst = stop })
+		newPolicy(false)
+
+		By("marking the volume and asking for a third replica in one write")
+		Eventually(func(g Gomega) {
+			v := volume(g)
+			g.Expect(v.Annotations).To(HaveKeyWithValue(balance.AnnotationMoveFrom, full))
+			g.Expect(v.Spec.NumberOfReplicas).To(Equal(3))
+		}).Should(Succeed())
+		setRobustness(firstVolume, longhorn.VolumeRobustnessDegraded)
+		var doomed longhorn.Replica
+		Expect(k8sClient.Get(ctx, key("vol-a-"+full), &doomed)).To(Succeed())
+		doomed.Finalizers = []string{"longhorn.io"}
+		Expect(k8sClient.Update(ctx, &doomed)).To(Succeed())
+
+		By("restarting while the replica is being built")
+		stopFirst()
+		startManager()
+		createReplica(firstVolume, empty)
+		Consistently(func(g Gomega) {
+			g.Expect(volume(g).Spec.NumberOfReplicas).To(Equal(3))
+		}, "1s").Should(Succeed())
+
+		By("going back to two replicas once the new one is healthy")
+		setRobustness(firstVolume, longhorn.VolumeRobustnessHealthy)
+		Eventually(func(g Gomega) {
+			g.Expect(volume(g).Spec.NumberOfReplicas).To(Equal(2))
+		}).Should(Succeed())
+
+		By("deleting the replica on the source node, which a finalizer keeps for a while")
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, key("vol-a-"+full), &doomed)).To(Succeed())
+			g.Expect(doomed.DeletionTimestamp).NotTo(BeNil())
+		}).Should(Succeed())
+		Consistently(func(g Gomega) {
+			g.Expect(volume(g).Annotations).To(HaveKey(balance.AnnotationMoveFrom))
+		}, "1s").Should(Succeed())
+		doomed.Finalizers = nil
+		Expect(k8sClient.Update(ctx, &doomed)).To(Succeed())
+		Expect(k8sClient.Get(ctx, key("vol-a-"+other), &longhorn.Replica{})).To(Succeed())
+		Expect(k8sClient.Get(ctx, key("vol-a-"+empty), &longhorn.Replica{})).To(Succeed())
+
+		By("removing the mark")
+		Eventually(func(g Gomega) {
+			g.Expect(volume(g).Annotations).NotTo(HaveKey(balance.AnnotationMoveFrom))
+		}).Should(Succeed())
+		var untouched longhorn.Volume
+		Expect(k8sClient.Get(ctx, key("vol-b"), &untouched)).To(Succeed())
+		Expect(untouched.Annotations).To(BeEmpty())
+		Expect(untouched.Spec.NumberOfReplicas).To(Equal(2))
 	})
 })
 
+func newPolicy(dryRun bool) *shepherdv1alpha1.ReplicaBalancePolicy {
+	policy := &shepherdv1alpha1.ReplicaBalancePolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: policyName},
+		Spec: shepherdv1alpha1.ReplicaBalancePolicySpec{
+			DryRun: &dryRun, StabilizationWindow: &metav1.Duration{},
+		},
+	}
+	Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+	return policy
+}
+
+func deleteAll() {
+	Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &shepherdv1alpha1.ReplicaBalancePolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: policyName},
+	}))).To(Succeed())
+	for _, obj := range []client.Object{&longhorn.Node{}, &longhorn.Volume{}, &longhorn.Replica{}, &longhorn.Engine{}} {
+		Expect(k8sClient.DeleteAllOf(ctx, obj, client.InNamespace(longhornNamespace))).To(Succeed())
+	}
+	Expect(k8sClient.DeleteAllOf(ctx, &corev1.Node{})).To(Succeed())
+	for _, obj := range []client.Object{&rbacv1.Role{}, &rbacv1.RoleBinding{}} {
+		Expect(k8sClient.DeleteAllOf(ctx, obj, client.InNamespace(longhornNamespace))).To(Succeed())
+	}
+	for _, obj := range []client.Object{&rbacv1.ClusterRole{}, &rbacv1.ClusterRoleBinding{}} {
+		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, named(obj, "manager-role")))).To(Succeed())
+	}
+}
+
+func named(obj client.Object, name string) client.Object {
+	obj.SetName(name)
+	return obj
+}
+
+func setRobustness(name string, robustness longhorn.VolumeRobustness) {
+	var volume longhorn.Volume
+	Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: name}, &volume)).To(Succeed())
+	volume.Status.Robustness = robustness
+	Expect(k8sClient.Status().Update(ctx, &volume)).To(Succeed())
+}
+
+// createReplica creates a healthy replica and adds it to the volume's engine.
+func createReplica(volume, node string) {
+	replica := &longhorn.Replica{ObjectMeta: metav1.ObjectMeta{Name: volume + "-" + node, Namespace: longhornNamespace}}
+	replica.Spec.VolumeName = volume
+	replica.Spec.DataEngine = longhorn.DataEngineTypeV1
+	replica.Spec.NodeID = node
+	replica.Spec.HealthyAt = time.Now().UTC().Format(time.RFC3339)
+	Expect(k8sClient.Create(ctx, replica)).To(Succeed())
+	replica.Status.CurrentState = longhorn.InstanceStateRunning
+	Expect(k8sClient.Status().Update(ctx, replica)).To(Succeed())
+
+	var engine longhorn.Engine
+	Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: volume + "-e"}, &engine)).To(Succeed())
+	if engine.Status.ReplicaModeMap == nil {
+		engine.Status.ReplicaModeMap = map[string]longhorn.ReplicaMode{}
+	}
+	engine.Status.ReplicaModeMap[replica.Name] = longhorn.ReplicaModeRW
+	Expect(k8sClient.Status().Update(ctx, &engine)).To(Succeed())
+}
+
 // startManager runs the controller as a user with the generated permissions only
-// and returns a client with those permissions.
-func startManager() client.Client {
+// and returns a client with those permissions. onStart receives a function that
+// stops the manager.
+func startManager(onStart ...func(stop func())) client.Client {
 	manifest, err := os.ReadFile(filepath.Join("..", "..", "config", "rbac", "role.yaml"))
 	Expect(err).NotTo(HaveOccurred())
 	subjects := []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: rbacv1.UserKind, Name: "shepherd"}}
@@ -123,18 +281,18 @@ func startManager() client.Client {
 		kinds[kind] = true
 		meta := metav1.ObjectMeta{Name: role.Name, Namespace: role.Namespace}
 		if kind == "Role" {
-			Expect(k8sClient.Create(ctx, &role)).To(Succeed())
-			Expect(k8sClient.Create(ctx, &rbacv1.RoleBinding{
+			Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &role))).To(Succeed())
+			Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &rbacv1.RoleBinding{
 				ObjectMeta: meta, RoleRef: roleRef(kind, role.Name), Subjects: subjects,
-			})).To(Succeed())
+			}))).To(Succeed())
 			continue
 		}
 		// Longhorn's objects must only be readable in Longhorn's namespace.
 		Expect(role.Rules).NotTo(ContainElement(HaveField("APIGroups", ContainElement("longhorn.io"))))
-		Expect(k8sClient.Create(ctx, &rbacv1.ClusterRole{ObjectMeta: meta, Rules: role.Rules})).To(Succeed())
-		Expect(k8sClient.Create(ctx, &rbacv1.ClusterRoleBinding{
+		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &rbacv1.ClusterRole{ObjectMeta: meta, Rules: role.Rules}))).To(Succeed())
+		Expect(client.IgnoreAlreadyExists(k8sClient.Create(ctx, &rbacv1.ClusterRoleBinding{
 			ObjectMeta: meta, RoleRef: roleRef(kind, role.Name), Subjects: subjects,
-		})).To(Succeed())
+		}))).To(Succeed())
 	}
 	Expect(kinds).To(HaveLen(2))
 	user, err := testEnv.AddUser(envtest.User{Name: "shepherd"}, nil)
@@ -144,10 +302,13 @@ func startManager() client.Client {
 		Scheme:  scheme.Scheme,
 		Cache:   CacheOptions(longhornNamespace),
 		Metrics: metricsserver.Options{BindAddress: "0"},
+		// one manager per test, and two in the restart test
+		Controller: config.Controller{SkipNameValidation: new(true)},
 	})
 	Expect(err).NotTo(HaveOccurred())
 	Expect((&ReplicaBalancePolicyReconciler{
 		Client:            mgr.GetClient(),
+		APIReader:         mgr.GetAPIReader(),
 		Recorder:          mgr.GetEventRecorder("longhorn-shepherd"),
 		LonghornNamespace: longhornNamespace,
 	}).SetupWithManager(mgr)).To(Succeed())
@@ -159,10 +320,14 @@ func startManager() client.Client {
 		defer close(done)
 		Expect(mgr.Start(managerCtx)).To(Succeed())
 	}()
-	DeferCleanup(func() {
+	shutdown := func() {
 		stop()
 		Eventually(done, "30s").Should(BeClosed())
-	})
+	}
+	DeferCleanup(shutdown)
+	for _, f := range onStart {
+		f(shutdown)
+	}
 
 	c, err := client.New(user.Config(), client.Options{Scheme: scheme.Scheme})
 	Expect(err).NotTo(HaveOccurred())
@@ -180,9 +345,9 @@ func createNode(name string) {
 	}}
 	Expect(k8sClient.Status().Update(ctx, kubeNode)).To(Succeed())
 
-	conditions := func(types ...string) []longhorn.Condition {
-		out := make([]longhorn.Condition, 0, len(types))
-		for _, t := range types {
+	conditions := func(conditionTypes ...string) []longhorn.Condition {
+		out := make([]longhorn.Condition, 0, len(conditionTypes))
+		for _, t := range conditionTypes {
 			out = append(out, longhorn.Condition{
 				Type: t, Status: longhorn.ConditionStatusTrue, LastTransitionTime: since.Format(time.RFC3339),
 			})
@@ -207,9 +372,9 @@ func createNode(name string) {
 	Expect(k8sClient.Status().Update(ctx, node)).To(Succeed())
 }
 
-// createVolume creates an attached, healthy volume with two replicas. Its second
-// replica has no node, so that only the given node counts.
-func createVolume(name, node string) {
+// createVolume creates an attached, healthy volume that wants two replicas, with
+// one healthy replica on each of the given nodes.
+func createVolume(name string, nodes ...string) {
 	meta := func(suffix string) metav1.ObjectMeta {
 		return metav1.ObjectMeta{Name: name + suffix, Namespace: longhornNamespace}
 	}
@@ -236,12 +401,12 @@ func createVolume(name, node string) {
 	volume.Status.Robustness = longhorn.VolumeRobustnessHealthy
 	Expect(k8sClient.Status().Update(ctx, volume)).To(Succeed())
 
-	replica := &longhorn.Replica{ObjectMeta: meta("-r")}
-	replica.Spec.VolumeName = name
-	replica.Spec.DataEngine = longhorn.DataEngineTypeV1
-	replica.Spec.NodeID = node
-	replica.Spec.HealthyAt = time.Now().UTC().Format(time.RFC3339)
-	Expect(k8sClient.Create(ctx, replica)).To(Succeed())
-	replica.Status.CurrentState = longhorn.InstanceStateRunning
-	Expect(k8sClient.Status().Update(ctx, replica)).To(Succeed())
+	engine := &longhorn.Engine{ObjectMeta: meta("-e")}
+	engine.Spec.VolumeName = name
+	engine.Spec.DataEngine = longhorn.DataEngineTypeV1
+	engine.Spec.Frontend = longhorn.VolumeFrontendBlockDev
+	Expect(k8sClient.Create(ctx, engine)).To(Succeed())
+	for _, node := range nodes {
+		createReplica(name, node)
+	}
 }

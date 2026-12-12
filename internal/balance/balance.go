@@ -47,6 +47,9 @@ type State struct {
 	Now                 time.Time
 	StabilizationWindow time.Duration
 	MaxSkew             int
+	// UnbalancedSince is when the skew last started to exceed MaxSkew. Zero
+	// means now.
+	UnbalancedSince time.Time
 
 	KubeNodes []corev1.Node
 	Nodes     []longhorn.Node
@@ -72,6 +75,10 @@ type Result struct {
 	Message string
 	// Move is set if Reason is ReasonMovePlanned.
 	Move *Move
+	// Step is set if a move in progress needs a write.
+	Step *Step
+	// Unbalanced reports whether the skew exceeds MaxSkew.
+	Unbalanced bool
 	// Counts is sorted by node name and always set.
 	Counts []NodeCount
 	// RequeueAfter is set if time alone will change the result.
@@ -96,8 +103,38 @@ func Plan(s State) Result {
 	if res.Reason == "" {
 		res = nextMove(s, volumes, active, placed, counts)
 	}
+	if res.Move != nil {
+		res = persisted(s, res)
+	}
 	res.Counts = counts
+	res.Unbalanced = skew(counts) > s.MaxSkew
 	return res
+}
+
+// persisted holds a move back until the imbalance has lasted for the whole
+// stabilization window, so that a volume that is detached for a moment does not
+// start one.
+func persisted(s State, res Result) Result {
+	since := s.UnbalancedSince
+	if since.IsZero() {
+		since = s.Now
+	}
+	until := since.Add(s.StabilizationWindow)
+	if !s.Now.Before(until) {
+		return res
+	}
+	wait := because(ReasonStabilizing, "waiting until %s for the imbalance to persist", until.UTC().Format(time.RFC3339))
+	wait.RequeueAfter = until.Sub(s.Now)
+	return wait
+}
+
+// skew is the difference between the most and the least loaded node.
+func skew(counts []NodeCount) int {
+	if len(counts) == 0 {
+		return 0
+	}
+	byLoad := func(a, b NodeCount) int { return cmp.Compare(a.Replicas, b.Replicas) }
+	return slices.MaxFunc(counts, byLoad).Replicas - slices.MinFunc(counts, byLoad).Replicas
 }
 
 func because(reason Reason, format string, args ...any) Result {
@@ -138,7 +175,7 @@ func blocker(s State, volumes []longhorn.Volume, active map[string]bool) Result 
 	// A move in progress comes first: the volume is expected to be degraded then.
 	for _, v := range volumes {
 		if from, ok := v.Annotations[AnnotationMoveFrom]; ok {
-			return because(ReasonMoveInProgress, "volume %s is being moved away from node %s", v.Name, from)
+			return nextStep(s, v, from)
 		}
 	}
 
@@ -199,7 +236,7 @@ func nextMove(s State, volumes []longhorn.Volume, active map[string]bool, placed
 				continue
 			}
 			for _, v := range volumes {
-				if active[v.Name] && v.Spec.NumberOfReplicas == replicasPerVolume &&
+				if active[v.Name] && movable(v) &&
 					placed[v.Name][from.Node] && !placed[v.Name][to.Node] {
 					res := because(ReasonMovePlanned, "move a replica of volume %s from %s to %s", v.Name, from.Node, to.Node)
 					res.Move = &Move{Volume: v.Name, From: from.Node, To: to.Node}
@@ -209,6 +246,13 @@ func nextMove(s State, volumes []longhorn.Volume, active map[string]bool, placed
 		}
 	}
 	return because(ReasonNoCandidate, "skew is %d, but no volume can be moved", highest-lowest)
+}
+
+// movable reports whether the operator can move a replica of the volume. With
+// data locality Longhorn would move a replica back on its own.
+func movable(v longhorn.Volume) bool {
+	return v.Spec.NumberOfReplicas == replicasPerVolume && v.Spec.MigrationNodeID == "" &&
+		(v.Spec.DataLocality == "" || v.Spec.DataLocality == longhorn.DataLocalityDisabled)
 }
 
 // nodesStableSince returns the time since which all nodes have been ready and

@@ -5,7 +5,9 @@ longhornNamespace: longhorn
 policy:
   # -- Create the ReplicaBalancePolicy `default`
   enabled: true
-  # -- How long all nodes must have been Ready and schedulable
+  # -- Only report the next move. Set to `false` to let the operator move replicas
+  dryRun: true
+  # -- How long all nodes must have been Ready and schedulable, and how long the imbalance must have lasted
   stabilizationWindow: 30m
   # -- Tolerated difference in replica count between nodes
   maxSkew: 1
