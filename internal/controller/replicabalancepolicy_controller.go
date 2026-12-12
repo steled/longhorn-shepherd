@@ -7,6 +7,7 @@ import (
 	longhorn "github.com/longhorn/longhorn-manager/k8s/pkg/apis/longhorn/v1beta2"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -54,6 +55,9 @@ func CacheOptions(longhornNamespace string) cache.Options {
 func (r *ReplicaBalancePolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var policy shepherdv1alpha1.ReplicaBalancePolicy
 	if err := r.Get(ctx, req.NamespacedName, &policy); err != nil {
+		if apierrors.IsNotFound(err) {
+			planMetrics.set(nil)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
@@ -88,6 +92,7 @@ func (r *ReplicaBalancePolicyReconciler) Reconcile(ctx context.Context, req ctrl
 		Engines:             engines.Items,
 	})
 
+	planMetrics.set(&plan)
 	if err := r.record(ctx, &policy, plan); err != nil {
 		return ctrl.Result{}, err
 	}

@@ -10,6 +10,7 @@ import (
 	longhorn "github.com/longhorn/longhorn-manager/k8s/pkg/apis/longhorn/v1beta2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -19,6 +20,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/yaml"
 
@@ -69,6 +71,14 @@ var _ = Describe("ReplicaBalancePolicy", func() {
 			g.Expect(k8sClient.List(ctx, &list)).To(Succeed())
 			g.Expect(list.Items).To(ContainElement(HaveField("Note",
 				"move a replica of volume vol-a from node-1 to node-2 (dry run)")))
+		}).Should(Succeed())
+
+		Eventually(func() error {
+			return testutil.GatherAndCompare(metrics.Registry, strings.NewReader(`
+# HELP longhorn_shepherd_replica_skew Difference in replica count between the most and the least loaded node.
+# TYPE longhorn_shepherd_replica_skew gauge
+longhorn_shepherd_replica_skew 2
+`), "longhorn_shepherd_replica_skew")
 		}).Should(Succeed())
 
 		By("reacting to a change of a Longhorn object")
