@@ -10,6 +10,18 @@ policy:
   # -- Tolerated difference in replica count between nodes
   maxSkew: 1
 
+metrics:
+  # -- Serve Prometheus metrics over plain HTTP on port 8080 and create a Service for it
+  enabled: true
+  vmServiceScrape:
+    # -- Create a VMServiceScrape (needs the VictoriaMetrics operator)
+    enabled: false
+  vmRule:
+    # -- Create a VMRule that alerts while the skew exceeds `policy.maxSkew` (needs the VictoriaMetrics operator)
+    enabled: false
+    # -- How long the skew must exceed `policy.maxSkew` before the alert fires
+    for: 2h
+
 # -- Number of pod replicas; only the elected leader is active
 replicaCount: 1
 

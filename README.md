@@ -51,6 +51,20 @@ reported as an Event. The reason of the `MovePlanned` condition says why nothing
 A move takes a volume with two replicas from a most loaded node to a least loaded node. Detached
 volumes and their replicas are ignored.
 
+## Metrics
+
+The chart serves Prometheus metrics on port 8080 (`metrics.enabled`, on by default) over plain HTTP
+without authentication. Besides the controller-runtime metrics there are:
+
+| Metric | Meaning |
+|--------|---------|
+| `longhorn_shepherd_node_replicas{node}` | replicas of attached volumes running on the node |
+| `longhorn_shepherd_replica_skew` | difference between the most and the least loaded node |
+| `longhorn_shepherd_plan_reason{reason}` | 1 for the current reason (see above, or `MovePlanned`), 0 for all others |
+
+With the VictoriaMetrics operator, `metrics.vmServiceScrape.enabled` creates the scrape config and
+`metrics.vmRule.enabled` an alert that fires while the skew stays above `policy.maxSkew`.
+
 ## Requirements and limitations
 
 - Developed against Longhorn v1.13.0.

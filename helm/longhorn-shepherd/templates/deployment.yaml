@@ -37,10 +37,19 @@ spec:
             - --leader-elect
             - --health-probe-bind-address=:8081
             - --longhorn-namespace={{ .Values.longhornNamespace }}
+            {{- if .Values.metrics.enabled }}
+            - --metrics-bind-address=:8080
+            - --metrics-secure=false
+            {{- end }}
           ports:
             - name: health
               containerPort: 8081
               protocol: TCP
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: 8080
+              protocol: TCP
+            {{- end }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           livenessProbe:

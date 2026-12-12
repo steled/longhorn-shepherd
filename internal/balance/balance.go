@@ -36,6 +36,12 @@ const (
 	ReasonTargetDiskNotSchedulable Reason = "TargetDiskNotSchedulable"
 )
 
+// Reasons lists every Reason.
+var Reasons = []Reason{
+	ReasonMovePlanned, ReasonBalanced, ReasonMoveInProgress, ReasonNodeNotReady, ReasonStabilizing,
+	ReasonRebuildInProgress, ReasonVolumeNotHealthy, ReasonNoCandidate, ReasonTargetDiskNotSchedulable,
+}
+
 // State is everything a decision is based on.
 type State struct {
 	Now                 time.Time

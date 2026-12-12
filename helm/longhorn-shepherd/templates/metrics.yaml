@@ -1,0 +1,54 @@
+{{- if .Values.metrics.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "longhorn-shepherd.fullname" . }}-metrics
+  labels:
+    {{- include "longhorn-shepherd.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "longhorn-shepherd.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+      protocol: TCP
+{{- if .Values.metrics.vmServiceScrape.enabled }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: {{ include "longhorn-shepherd.fullname" . }}
+  labels:
+    {{- include "longhorn-shepherd.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "longhorn-shepherd.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: metrics
+{{- end }}
+{{- if .Values.metrics.vmRule.enabled }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: {{ include "longhorn-shepherd.fullname" . }}
+  labels:
+    {{- include "longhorn-shepherd.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: longhorn-shepherd
+      rules:
+        - alert: LonghornReplicasUnbalanced
+          expr: longhorn_shepherd_replica_skew > {{ .Values.policy.maxSkew }}
+          for: {{ .Values.metrics.vmRule.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: Longhorn replicas are unevenly spread across the nodes
+            description: >-
+              The replica count of the nodes differs by {{ "{{ $value }}" }}. See
+              kubectl get replicabalancepolicy default for the reason.
+{{- end }}
+{{- end }}

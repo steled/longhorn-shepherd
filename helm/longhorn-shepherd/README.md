@@ -43,6 +43,10 @@ after an upgrade that changes it.
 | image.tag | string | `""` | Overrides the image tag whose default is the chart AppVersion |
 | imagePullSecrets | list | `[]` | Image pull secrets for private registries (e.g. `[{name: my-pull-secret}]`) |
 | longhornNamespace | string | `"longhorn"` | Namespace Longhorn is installed in. The operator reads Longhorn's objects there and gets a Role in that namespace only. |
+| metrics.enabled | bool | `true` | Serve Prometheus metrics over plain HTTP on port 8080 and create a Service for it |
+| metrics.vmRule.enabled | bool | `false` | Create a VMRule that alerts while the skew exceeds `policy.maxSkew` (needs the VictoriaMetrics operator) |
+| metrics.vmRule.for | string | `"2h"` | How long the skew must exceed `policy.maxSkew` before the alert fires |
+| metrics.vmServiceScrape.enabled | bool | `false` | Create a VMServiceScrape (needs the VictoriaMetrics operator) |
 | nameOverride | string | `""` | Partial name override for all resources |
 | nodeSelector | object | `{}` | Node selector for pod scheduling |
 | podAnnotations | object | `{}` | Annotations to add to the pod |
