@@ -39,6 +39,15 @@
       "datasourceTemplate": "go"
     },
     {
+      "description": "helm-docs version in the release workflow",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/release\\.yaml$/"],
+      "matchStrings": ["HELM_DOCS_VERSION: \"(?<currentValue>[\\d.]+)\""],
+      "depNameTemplate": "norwoodj/helm-docs",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
       "description": "logcheck plugin of golangci-lint",
       "customType": "regex",
       "managerFilePatterns": ["/^\\.custom-gcl\\.yml$/"],

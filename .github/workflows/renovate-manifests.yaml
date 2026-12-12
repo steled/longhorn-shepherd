@@ -4,7 +4,8 @@ name: 🛠️ Renovate Manifests
 # generated from them. This adds the generated files to the same pull request.
 #
 # Generating runs the freshly updated tools, so that job cannot write. The job
-# that can write only applies the resulting patch to api/ and config/.
+# that can write only applies the resulting patch to api/, config/ and the
+# chart's copies of the CRD and the RBAC rules.
 
 on:
   pull_request:
@@ -51,8 +52,8 @@ jobs:
         id: patch
         run: |
           # include new files in the diff
-          git add --intent-to-add api config
-          git diff --binary -- api config > "${RUNNER_TEMP}/manifests.patch"
+          git add --intent-to-add api config helm
+          git diff --binary -- api config helm > "${RUNNER_TEMP}/manifests.patch"
           if [ -s "${RUNNER_TEMP}/manifests.patch" ]; then
             echo "changed=true" >> "${GITHUB_OUTPUT}"
           else
@@ -71,8 +72,6 @@ jobs:
     needs: generate
     if: needs.generate.outputs.changed == 'true'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
 
     steps:
       - name: Checkout PR branch
@@ -87,14 +86,16 @@ jobs:
           name: manifests-patch
           path: ${{ runner.temp }}
 
+      # A push with GITHUB_TOKEN would not run the tests on the new commit.
       - name: Commit and push
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
           HEAD_REF: ${{ github.head_ref }}
         run: |
-          git apply --include='api/*' --include='config/*' "${RUNNER_TEMP}/manifests.patch"
+          git apply --include='api/*' --include='config/*' \
+            --include='helm/*/crds/*' --include='helm/*/files/*' "${RUNNER_TEMP}/manifests.patch"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add api config
+          git add api config helm
           git commit -m "chore(deps): regenerate manifests"
           git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" "HEAD:${HEAD_REF}"

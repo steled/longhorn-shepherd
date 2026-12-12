@@ -1,0 +1,7 @@
+# the Dockerfile copies only these
+*
+!go.mod
+!go.sum
+!api/
+!cmd/
+!internal/

@@ -1,0 +1,58 @@
+# longhorn-shepherd
+
+![Version: 0.1.0](https://img.shields.io/badge/Version-0.1.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: v0.1.0](https://img.shields.io/badge/AppVersion-v0.1.0-informational?style=flat-square)
+
+Kubernetes operator that keeps Longhorn replicas evenly spread across nodes
+
+**Homepage:** <https://github.com/steled/longhorn-shepherd>
+
+## Maintainers
+
+| Name | Email | Url |
+| ---- | ------ | --- |
+| steled |  | <https://github.com/steled> |
+
+## Source Code
+
+* <https://github.com/steled/longhorn-shepherd>
+
+## Requirements
+
+Kubernetes: `>=1.29.0-0`
+
+## Install
+
+```bash
+helm install longhorn-shepherd oci://ghcr.io/steled/charts/longhorn-shepherd \
+  --namespace longhorn-shepherd --create-namespace
+```
+
+Set `longhornNamespace` if Longhorn is not installed in `longhorn`.
+
+The CRD is in `crds/`: Helm installs it, but does not update it on `helm upgrade`. Apply it by hand
+after an upgrade that changes it.
+
+## Values
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| affinity | object | `{}` | Affinity rules for pod scheduling |
+| fullnameOverride | string | `""` | Full name override for all resources |
+| image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
+| image.repository | string | `"ghcr.io/steled/longhorn-shepherd"` | Image repository |
+| image.tag | string | `""` | Overrides the image tag whose default is the chart AppVersion |
+| imagePullSecrets | list | `[]` | Image pull secrets for private registries (e.g. `[{name: my-pull-secret}]`) |
+| longhornNamespace | string | `"longhorn"` | Namespace Longhorn is installed in. The operator reads Longhorn's objects there and gets a Role in that namespace only. |
+| nameOverride | string | `""` | Partial name override for all resources |
+| nodeSelector | object | `{}` | Node selector for pod scheduling |
+| podAnnotations | object | `{}` | Annotations to add to the pod |
+| podLabels | object | `{}` | Labels to add to the pod |
+| podSecurityContext | object | `{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}` | Pod-level security context |
+| policy.enabled | bool | `true` | Create the ReplicaBalancePolicy `default` |
+| policy.maxSkew | int | `1` | Tolerated difference in replica count between nodes |
+| policy.stabilizationWindow | string | `"30m"` | How long all nodes must have been Ready and schedulable |
+| replicaCount | int | `1` | Number of pod replicas; only the elected leader is active |
+| resources | object | `{"limits":{"cpu":"500m","memory":"128Mi"},"requests":{"cpu":"10m","memory":"64Mi"}}` | CPU/memory resource requests and limits |
+| securityContext | object | `{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true}` | Container-level security context |
+| serviceAccount.annotations | object | `{}` | Annotations to add to the service account |
+| tolerations | list | `[]` | Tolerations for pod scheduling |

@@ -2,6 +2,8 @@ module github.com/steled/longhorn-shepherd
 
 go 1.26.7
 
+toolchain go1.27.5
+
 require (
 	github.com/longhorn/longhorn-manager v1.13.0
 	github.com/onsi/ginkgo/v2 v2.36.0

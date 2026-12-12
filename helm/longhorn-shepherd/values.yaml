@@ -1,0 +1,69 @@
+# -- Namespace Longhorn is installed in. The operator reads Longhorn's objects there and gets a
+# Role in that namespace only.
+longhornNamespace: longhorn
+
+policy:
+  # -- Create the ReplicaBalancePolicy `default`
+  enabled: true
+  # -- How long all nodes must have been Ready and schedulable
+  stabilizationWindow: 30m
+  # -- Tolerated difference in replica count between nodes
+  maxSkew: 1
+
+# -- Number of pod replicas; only the elected leader is active
+replicaCount: 1
+
+image:
+  # -- Image repository
+  repository: ghcr.io/steled/longhorn-shepherd
+  # -- Image pull policy
+  pullPolicy: IfNotPresent
+  # -- Overrides the image tag whose default is the chart AppVersion
+  tag: ""
+
+# -- Image pull secrets for private registries (e.g. `[{name: my-pull-secret}]`)
+imagePullSecrets: []
+
+# -- Partial name override for all resources
+nameOverride: ""
+# -- Full name override for all resources
+fullnameOverride: ""
+
+serviceAccount:
+  # -- Annotations to add to the service account
+  annotations: {}
+
+# -- Annotations to add to the pod
+podAnnotations: {}
+# -- Labels to add to the pod
+podLabels: {}
+
+# -- Pod-level security context
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+# -- Container-level security context
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# -- CPU/memory resource requests and limits
+resources:
+  limits:
+    cpu: 500m
+    memory: 128Mi
+  requests:
+    cpu: 10m
+    memory: 64Mi
+
+# -- Node selector for pod scheduling
+nodeSelector: {}
+# -- Tolerations for pod scheduling
+tolerations: []
+# -- Affinity rules for pod scheduling
+affinity: {}

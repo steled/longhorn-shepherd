@@ -1,0 +1,17 @@
+apiVersion: v2
+name: longhorn-shepherd
+description: Kubernetes operator that keeps Longhorn replicas evenly spread across nodes
+type: application
+kubeVersion: ">=1.29.0-0"
+version: 0.1.0
+appVersion: "v0.1.0"
+keywords:
+  - longhorn
+  - storage
+  - operator
+home: https://github.com/steled/longhorn-shepherd
+sources:
+  - https://github.com/steled/longhorn-shepherd
+maintainers:
+  - name: steled
+    url: https://github.com/steled
