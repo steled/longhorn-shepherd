@@ -8,6 +8,8 @@ on:
       - 'api/**'
       - 'cmd/**'
       - 'internal/**'
+      # tests and documentation are not part of image or chart
+      - '!internal/**/*_test.go'
       - 'go.mod'
       - 'go.sum'
       - 'docker/Dockerfile'
@@ -17,7 +19,6 @@ on:
       - 'helm/longhorn-shepherd/crds/**'
       - 'helm/longhorn-shepherd/files/**'
       - 'helm/longhorn-shepherd/values.yaml'
-      - 'helm/longhorn-shepherd/README.md.gotmpl'
 
 permissions:
   contents: write
@@ -55,7 +56,7 @@ jobs:
           COMMITS=$(git log "${GIT_RANGE}" --pretty=format:"%s" -- \
             api/ cmd/ internal/ go.mod go.sum docker/Dockerfile \
             helm/longhorn-shepherd/templates/ helm/longhorn-shepherd/crds/ helm/longhorn-shepherd/files/ \
-            helm/longhorn-shepherd/values.yaml helm/longhorn-shepherd/README.md.gotmpl)
+            helm/longhorn-shepherd/values.yaml ':(exclude)*_test.go')
 
           if [ -z "$COMMITS" ]; then
             echo "No relevant commits since ${LATEST_TAG} — skipping release"
