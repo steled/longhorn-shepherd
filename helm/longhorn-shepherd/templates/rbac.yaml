@@ -1,0 +1,16 @@
+{{/*
+The rules are not written here: files/ holds copies of config/rbac, made by
+"make manifests". A Role goes to Longhorn's namespace, or to the release
+namespace for leader election.
+*/}}
+{{- $fullname := include "longhorn-shepherd.fullname" . }}
+{{- range $doc := splitList "\n---\n" (.Files.Get "files/role.yaml") }}
+{{- $role := fromYaml $doc }}
+{{- $namespace := "" }}
+{{- if eq $role.kind "Role" }}
+{{- $namespace = $.Values.longhornNamespace }}
+{{- end }}
+{{- include "longhorn-shepherd.role" (dict "root" $ "kind" $role.kind "name" (printf "%s-manager" $fullname) "namespace" $namespace "rules" $role.rules) }}
+{{- end }}
+{{- $election := fromYaml (.Files.Get "files/leader_election_role.yaml") }}
+{{- include "longhorn-shepherd.role" (dict "root" . "kind" "Role" "name" (printf "%s-leader-election" $fullname) "namespace" .Release.Namespace "rules" $election.rules) }}

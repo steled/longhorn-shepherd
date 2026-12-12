@@ -1,0 +1,255 @@
+name: 🚀 Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g., v1.2.3)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  packages: write
+
+env:
+  HELM_CHART_PATH: helm/longhorn-shepherd
+
+jobs:
+  release:
+    name: Package & Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: version
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Not a release tag: ${TAG}" >&2
+            exit 1
+          fi
+          VERSION_CLEAN="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION_CLEAN}" >> "$GITHUB_OUTPUT"
+          echo "Releasing: ${TAG} (${VERSION_CLEAN})"
+
+      # ── Docker ───────────────────────────────────────────────────────────────
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ steps.version.outputs.tag }}
+            ghcr.io/${{ github.repository }}:latest
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # ── Helm Chart ───────────────────────────────────────────────────────────
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v5
+
+      - name: Install yq
+        uses: mikefarah/yq@v4.54.2
+
+      - name: Update Chart.yaml versions
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          TAG="${{ steps.version.outputs.tag }}"
+          yq -i ".version = \"${VERSION}\"" "${HELM_CHART_PATH}/Chart.yaml"
+          yq -i ".appVersion = \"${TAG}\"" "${HELM_CHART_PATH}/Chart.yaml"
+          echo "Updated Chart.yaml:"
+          cat "${HELM_CHART_PATH}/Chart.yaml"
+
+      - name: Install helm-docs
+        env:
+          HELM_DOCS_VERSION: "1.14.2"
+        run: |
+          curl -sSL "https://github.com/norwoodj/helm-docs/releases/download/v${HELM_DOCS_VERSION}/helm-docs_${HELM_DOCS_VERSION}_Linux_x86_64.tar.gz" \
+            | tar -xz -C /usr/local/bin helm-docs
+
+      - name: Generate Helm README
+        run: helm-docs --chart-search-root "${HELM_CHART_PATH}"
+
+      - name: Package Helm chart
+        id: helm-package
+        run: |
+          helm package "${HELM_CHART_PATH}" --destination /tmp/helm-output
+          CHART_FILE=$(ls /tmp/helm-output/*.tgz)
+          echo "chart_file=${CHART_FILE}" >> "$GITHUB_OUTPUT"
+          echo "Packaged: ${CHART_FILE}"
+
+      - name: Push Helm chart to GHCR
+        run: |
+          helm registry login ghcr.io \
+            --username "${{ github.actor }}" \
+            --password "${{ secrets.GITHUB_TOKEN }}"
+          helm push "${{ steps.helm-package.outputs.chart_file }}" \
+            "oci://ghcr.io/${{ github.repository_owner }}/charts"
+
+      # ── GitHub Release ───────────────────────────────────────────────────────
+
+      - name: Generate changelog
+        run: |
+          PREVIOUS_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          RANGE="${PREVIOUS_TAG:+${PREVIOUS_TAG}..}HEAD"
+
+          # Walk main's direct history (one entry per PR merge or direct push),
+          # so commits pushed straight to main are captured too, not just PRs.
+          BREAKING=""
+          FEATURES=""
+          FIXES=""
+          CHORE=""
+
+          while IFS= read -r sha; do
+            SUBJECT=$(git log -1 --format="%s" "$sha")
+            if echo "$SUBJECT" | grep -qE "^Merge pull request #[0-9]+ from"; then
+              NUMBER=$(echo "$SUBJECT" | grep -oE "#[0-9]+" | tr -d '#')
+              TITLE=$(git log -1 --format="%b" "$sha" | head -1)
+              URL="https://github.com/${{ github.repository }}/pull/${NUMBER}"
+              LINE="- ${TITLE} ([#${NUMBER}](${URL}))"
+            else
+              TITLE="$SUBJECT"
+              LINE="- ${TITLE} (${sha:0:7})"
+            fi
+
+            [ -z "$TITLE" ] && continue
+            echo "$TITLE" | grep -qE "^chore: update version references" && continue
+
+            if echo "$TITLE" | grep -qE "^[a-z]+(\(.+\))?!:|BREAKING CHANGE"; then
+              BREAKING="${BREAKING}\n${LINE}"
+            elif echo "$TITLE" | grep -qE "^feat(\(.+\))?:"; then
+              FEATURES="${FEATURES}\n${LINE}"
+            elif echo "$TITLE" | grep -qE "^fix(\(.+\))?:|^perf(\(.+\))?:"; then
+              FIXES="${FIXES}\n${LINE}"
+            else
+              CHORE="${CHORE}\n${LINE}"
+            fi
+          done < <(git log "$RANGE" --first-parent --pretty=format:"%H")
+
+          {
+            echo "RELEASE_NOTES<<EOF"
+            if [ -n "$BREAKING" ]; then
+              echo "## ⚠️ Breaking Changes"
+              echo ""
+              echo -e "$BREAKING"
+              echo ""
+            fi
+            if [ -n "$FEATURES" ]; then
+              echo "## ✨ Features"
+              echo ""
+              echo -e "$FEATURES"
+              echo ""
+            fi
+            if [ -n "$FIXES" ]; then
+              echo "## 🐛 Bug Fixes"
+              echo ""
+              echo -e "$FIXES"
+              echo ""
+            fi
+            if [ -n "$CHORE" ]; then
+              echo "## 🔧 Maintenance"
+              echo ""
+              echo -e "$CHORE"
+              echo ""
+            fi
+            echo "## 📦 Artifacts"
+            echo ""
+            echo "**Docker Image**"
+            echo "\`\`\`bash"
+            echo "docker pull ghcr.io/${{ github.repository }}:${{ steps.version.outputs.tag }}"
+            echo "\`\`\`"
+            echo ""
+            echo "**Helm Chart**"
+            echo "\`\`\`bash"
+            echo "helm install longhorn-shepherd oci://ghcr.io/${{ github.repository_owner }}/charts/longhorn-shepherd --version ${{ steps.version.outputs.version }}"
+            echo "\`\`\`"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
+          body: ${{ env.RELEASE_NOTES }}
+          files: ${{ steps.helm-package.outputs.chart_file }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      # ── Update version references in main (via PR) ────────────────────────
+
+      - name: Configure Git
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Update version references via PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          TAG="${{ steps.version.outputs.tag }}"
+          BRANCH="chore/version-refs-${TAG}"
+
+          git checkout -f main
+          git pull origin main
+          git push origin --delete "${BRANCH}" 2>/dev/null || true
+          git checkout -b "${BRANCH}"
+
+          yq -i ".version = \"${VERSION}\"" "${HELM_CHART_PATH}/Chart.yaml"
+          yq -i ".appVersion = \"${TAG}\"" "${HELM_CHART_PATH}/Chart.yaml"
+
+          # Re-run helm-docs against the bumped Chart.yaml so the chart's own
+          # README (version badges) gets committed too, not just regenerated
+          # transiently for the packaged .tgz artifact.
+          helm-docs --chart-search-root "${HELM_CHART_PATH}"
+
+          sed -i "s|--version [0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*|--version ${VERSION}|g" README.md
+
+          if git diff --quiet; then
+            echo "No version reference changes to commit"
+            exit 0
+          fi
+
+          git add helm/longhorn-shepherd/Chart.yaml helm/longhorn-shepherd/README.md README.md
+          git commit -m "chore: update version references to ${TAG} [skip ci]"
+          git push origin "${BRANCH}"
+
+          gh pr create \
+            --title "chore: update version references to ${TAG}" \
+            --body "Automated version reference update after release ${TAG}." \
+            --base main \
+            --head "${BRANCH}"
+          echo "✅ Version reference PR created for ${TAG}"

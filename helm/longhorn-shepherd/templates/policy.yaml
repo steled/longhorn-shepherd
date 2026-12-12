@@ -1,0 +1,14 @@
+{{- if .Values.policy.enabled }}
+apiVersion: shepherd.steled.github.io/v1alpha1
+kind: ReplicaBalancePolicy
+metadata:
+  name: default
+  labels:
+    {{- include "longhorn-shepherd.labels" . | nindent 4 }}
+  annotations:
+    # the CRD comes with this chart, so Argo CD cannot dry-run this before the first sync
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  stabilizationWindow: {{ .Values.policy.stabilizationWindow | quote }}
+  maxSkew: {{ .Values.policy.maxSkew }}
+{{- end }}

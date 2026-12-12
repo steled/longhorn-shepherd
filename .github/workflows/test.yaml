@@ -1,0 +1,115 @@
+name: 🧪 Test
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths: &paths
+      - 'api/**'
+      - 'cmd/**'
+      - 'internal/**'
+      - 'config/**'
+      - 'helm/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - '.custom-gcl.yml'
+      - '.golangci.yml'
+      - 'docker/Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/test.yaml'
+  push:
+    branches:
+      - main
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Lint Dockerfile with hadolint
+        uses: hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: docker/Dockerfile
+          failure-threshold: warning
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # builds golangci-lint with the plugin from .custom-gcl.yml
+      - name: Run golangci-lint
+        run: make lint
+
+  helm-lint:
+    name: Helm Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v5
+
+      - name: Lint Helm chart
+        run: helm lint helm/longhorn-shepherd
+
+      - name: Helm template
+        run: |
+          helm template longhorn-shepherd helm/longhorn-shepherd
+          helm template longhorn-shepherd helm/longhorn-shepherd \
+            --set longhornNamespace=longhorn-system --set policy.enabled=false
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests
+        run: make test
+
+      # "make test" regenerates, so any difference was not committed
+      - name: Check that generated files are up to date
+        run: |
+          git add --intent-to-add api config helm
+          git diff --exit-code
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: cover.out
+
+  image:
+    name: Build image
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image without pushing
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: false
