@@ -1,0 +1,114 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "github>steled/renovate-config"
+  ],
+  "commitMessageAction": "update",
+  "postUpdateOptions": ["gomodTidy"],
+  "customManagers": [
+    {
+      "description": "Tool versions in the Makefile",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": [
+        "KUSTOMIZE_VERSION \\?= (?<currentValue>v[\\d.]+)"
+      ],
+      "depNameTemplate": "sigs.k8s.io/kustomize/kustomize/v5",
+      "datasourceTemplate": "go"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": [
+        "CONTROLLER_TOOLS_VERSION \\?= (?<currentValue>v[\\d.]+)"
+      ],
+      "depNameTemplate": "sigs.k8s.io/controller-tools",
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "golangci-lint, pinned in two places",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Makefile$/", "/^\\.custom-gcl\\.yml$/"],
+      "matchStrings": [
+        "GOLANGCI_LINT_VERSION \\?= (?<currentValue>v[\\d.]+)",
+        "(^|\\n)version: (?<currentValue>v[\\d.]+)"
+      ],
+      "depNameTemplate": "github.com/golangci/golangci-lint/v2",
+      "datasourceTemplate": "go"
+    },
+    {
+      "description": "logcheck plugin of golangci-lint",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.custom-gcl\\.yml$/"],
+      "matchStrings": [
+        "module: \"sigs\\.k8s\\.io/logtools\"\\s+import: \\S+\\s+version: (?<currentValue>v[\\d.]+)"
+      ],
+      "depNameTemplate": "sigs.k8s.io/logtools",
+      "datasourceTemplate": "go"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Group Go base image updates",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["golang", "alpine"],
+      "groupName": "Go/Alpine base images",
+      "automerge": false,
+      "commitMessagePrefix": "chore(deps):",
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "deps"
+    },
+    {
+      "description": "Group all Go dependency updates",
+      "matchManagers": ["gomod"],
+      "groupName": "Go dependencies",
+      "automerge": false,
+      "commitMessagePrefix": "chore(deps):",
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "deps"
+    },
+    {
+      "description": "Separate PR for the Longhorn API types: check it against the Longhorn version in the cluster",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/longhorn/longhorn-manager"],
+      "groupName": "Longhorn API types"
+    },
+    {
+      "description": "Group GitHub Actions updates",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "automerge": false,
+      "commitMessagePrefix": "chore(ci):",
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "ci"
+    },
+    {
+      "description": "Group the tool versions tracked by the custom managers",
+      "matchManagers": ["custom.regex"],
+      "groupName": "Tools",
+      "automerge": false,
+      "commitMessagePrefix": "chore(deps):",
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "deps"
+    },
+    {
+      "description": "Ignore self-hosted registry images",
+      "matchDatasources": ["docker"],
+      "enabled": false,
+      "matchPackageNames": [
+        "/^ghcr\\.io\\/steled//"
+      ]
+    }
+  ],
+  "gomod": {
+    "enabled": true
+  },
+  "dockerfile": {
+    "enabled": true,
+    "managerFilePatterns": ["/docker/Dockerfile/"]
+  },
+  "github-actions": {
+    "enabled": true
+  }
+}
