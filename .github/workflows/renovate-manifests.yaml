@@ -1,0 +1,100 @@
+name: 🛠️ Renovate Manifests
+
+# Renovate updates controller-gen and the API libraries, but not what is
+# generated from them. This adds the generated files to the same pull request.
+#
+# Generating runs the freshly updated tools, so that job cannot write. The job
+# that can write only applies the resulting patch to api/ and config/.
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'Makefile'
+      - 'go.mod'
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    name: Generate
+    # Only Renovate's own branches in this repository, never forks.
+    if: >
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'cheeky-badger-bot' &&
+      startsWith(github.head_ref, 'renovate/')
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
+
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Generate
+        env:
+          # an updated tool may need a newer Go than go.mod asks for
+          GOTOOLCHAIN: auto
+        run: make manifests generate
+
+      - name: Create patch
+        id: patch
+        run: |
+          # include new files in the diff
+          git add --intent-to-add api config
+          git diff --binary -- api config > "${RUNNER_TEMP}/manifests.patch"
+          if [ -s "${RUNNER_TEMP}/manifests.patch" ]; then
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Generated files are up to date"
+          fi
+
+      - name: Upload patch
+        if: steps.patch.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: manifests-patch
+          path: ${{ runner.temp }}/manifests.patch
+
+  commit:
+    name: Commit
+    needs: generate
+    if: needs.generate.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+          persist-credentials: false
+
+      - name: Download patch
+        uses: actions/download-artifact@v8
+        with:
+          name: manifests-patch
+          path: ${{ runner.temp }}
+
+      - name: Commit and push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          git apply --include='api/*' --include='config/*' "${RUNNER_TEMP}/manifests.patch"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add api config
+          git commit -m "chore(deps): regenerate manifests"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" "HEAD:${HEAD_REF}"
