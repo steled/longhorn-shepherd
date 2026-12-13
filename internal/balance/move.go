@@ -37,8 +37,10 @@ type Step struct {
 // after a restart. Nothing is returned while waiting.
 func nextStep(s State, v longhorn.Volume, from string) Result {
 	wait := func(format string, args ...any) Result {
-		return because(ReasonMoveInProgress, "moving volume %s away from node %s: "+format,
+		res := because(ReasonMoveInProgress, "moving volume %s away from node %s: "+format,
 			append([]any{v.Name, from}, args...)...)
+		res.Moving = v.Name
+		return res
 	}
 	do := func(action Action, replica, what string) Result {
 		res := wait("%s", what)

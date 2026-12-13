@@ -14,6 +14,8 @@ var (
 		"Replicas of attached volumes running on a node.", []string{"node"}, nil)
 	skewDesc = prometheus.NewDesc("longhorn_shepherd_replica_skew",
 		"Difference in replica count between the most and the least loaded node.", nil, nil)
+	movingDesc = prometheus.NewDesc("longhorn_shepherd_move_in_progress",
+		"1 while a replica of the volume is being moved.", []string{"volume"}, nil)
 	reasonDesc = prometheus.NewDesc("longhorn_shepherd_plan_reason",
 		"1 for the reason of the last plan, 0 for all others.", []string{"reason"}, nil)
 
@@ -42,6 +44,7 @@ func (c *planCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- nodeReplicasDesc
 	ch <- skewDesc
 	ch <- reasonDesc
+	ch <- movingDesc
 }
 
 // Collect implements prometheus.Collector.
@@ -64,6 +67,9 @@ func (c *planCollector) Collect(ch chan<- prometheus.Metric) {
 			lowest, highest = min(lowest, n.Replicas), max(highest, n.Replicas)
 		}
 		gauge(skewDesc, highest-lowest)
+	}
+	if c.plan.Moving != "" {
+		gauge(movingDesc, 1, c.plan.Moving)
 	}
 	for _, reason := range balance.Reasons {
 		value := 0

@@ -77,6 +77,8 @@ type Result struct {
 	Move *Move
 	// Step is set if a move in progress needs a write.
 	Step *Step
+	// Moving is the volume of the move in progress, if there is one.
+	Moving string
 	// Unbalanced reports whether the skew exceeds MaxSkew.
 	Unbalanced bool
 	// Counts is sorted by node name and always set.

@@ -131,7 +131,7 @@ func TestMoveInProgress(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := Plan(tt.state())
-			if got.Reason != ReasonMoveInProgress || got.Move != nil {
+			if got.Reason != ReasonMoveInProgress || got.Move != nil || got.Moving != moved {
 				t.Fatalf("got %s (%s)", got.Reason, got.Message)
 			}
 			switch {
