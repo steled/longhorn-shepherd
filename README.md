@@ -130,10 +130,8 @@ To try it against a cluster, install the CRD (`make install`), apply
 `config/samples/shepherd_v1alpha1_replicabalancepolicy.yaml` and run the operator with your current
 kubeconfig (`make run`).
 
-Longhorn is expected in the namespace `longhorn`. With the chart, set `longhornNamespace`. With
-`config/`, change `LONGHORN_NAMESPACE` in
-`config/manager/manager.yaml`: the operator is started with it, and `config/default` puts the Role
-for Longhorn's objects there. When running locally, pass `--longhorn-namespace`.
+Longhorn is expected in the namespace `longhorn`. With the chart, set `longhornNamespace`; when
+running locally, pass `--longhorn-namespace`.
 
 `make manifests generate` also copies the CRD and the RBAC rules into the chart, so run it after
 changing the API or a `+kubebuilder:rbac` marker.
