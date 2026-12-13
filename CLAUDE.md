@@ -7,8 +7,12 @@
    nie von Hand ändern.
 2. **Testen und linten:** `make test` und `make lint`. `go test ./...` allein reicht nicht, die
    envtest-Tests brauchen die Binaries aus `make test`.
-3. **Security-Review** (`/security-review`), wenn sich RBAC, Workflows, das Dockerfile, das Chart oder
-   externe Abhängigkeiten ändern.
+3. **Review vor jedem PR**, der Code, Chart, RBAC, Workflows, Dockerfile oder Abhängigkeiten ändert:
+   - Security (`/security-review`).
+   - Aus Sicht eines Entwicklers mit mehrjähriger Berufserfahrung: Ist es so in Ordnung, oder sollte etwas
+     vereinfacht oder korrigiert werden?
+   - Jede neue Annahme über das Verhalten von Longhorn am Quellcode oder im Cluster belegen; Tests, die
+     Longhorn nachspielen, beweisen sie nicht.
 4. **Doku:** `README.md` anpassen (Policy-Felder, Gründe der `MovePlanned`-Condition, Workflows) und bei
    Chart-Werten `values.yaml` kommentieren; das Chart-README erzeugt `helm-docs`.
 
