@@ -50,5 +50,17 @@ spec:
             description: >-
               The replica count of the nodes differs by {{ "{{ $value }}" }}. See
               kubectl get replicabalancepolicy default for the reason.
+        - alert: LonghornReplicaMoveStuck
+          # last_over_time bridges a restart of the operator
+          expr: max by (volume) (last_over_time(longhorn_shepherd_move_in_progress[5m])) == 1
+          for: {{ .Values.metrics.vmRule.moveFor }}
+          labels:
+            severity: warning
+          annotations:
+            summary: A Longhorn replica move does not finish
+            description: >-
+              Volume {{ "{{ $labels.volume }}" }} is still being moved and blocks all
+              further moves. See kubectl get replicabalancepolicy default for what it
+              is waiting for.
 {{- end }}
 {{- end }}

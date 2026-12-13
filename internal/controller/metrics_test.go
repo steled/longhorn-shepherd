@@ -30,6 +30,14 @@ longhorn_shepherd_replica_skew 3
 `), "longhorn_shepherd_node_replicas", "longhorn_shepherd_replica_skew")).To(Succeed())
 		Expect(testutil.CollectAndCount(collector, "longhorn_shepherd_plan_reason")).To(Equal(len(balance.Reasons)))
 
+		Expect(testutil.CollectAndCount(collector, "longhorn_shepherd_move_in_progress")).To(BeZero())
+		collector.set(&balance.Result{Reason: balance.ReasonMoveInProgress, Moving: "vol-a"})
+		Expect(testutil.CollectAndCompare(collector, strings.NewReader(`
+# HELP longhorn_shepherd_move_in_progress 1 while a replica of the volume is being moved.
+# TYPE longhorn_shepherd_move_in_progress gauge
+longhorn_shepherd_move_in_progress{volume="vol-a"} 1
+`), "longhorn_shepherd_move_in_progress")).To(Succeed())
+
 		// No Longhorn nodes: no counts and no skew, but the reason is still reported.
 		collector.set(&balance.Result{Reason: balance.ReasonNodeNotReady})
 		Expect(testutil.CollectAndCount(collector, "longhorn_shepherd_node_replicas", "longhorn_shepherd_replica_skew")).To(BeZero())

@@ -19,10 +19,12 @@ metrics:
     # -- Create a VMServiceScrape (needs the VictoriaMetrics operator)
     enabled: false
   vmRule:
-    # -- Create a VMRule that alerts while the skew exceeds `policy.maxSkew` (needs the VictoriaMetrics operator)
+    # -- Create a VMRule that alerts on a lasting skew and on a stuck move (needs the VictoriaMetrics operator)
     enabled: false
     # -- How long the skew must exceed `policy.maxSkew` before the alert fires
     for: 2h
+    # -- How long one volume must be moving before the alert fires
+    moveFor: 1h
 
 # -- Number of pod replicas; only the elected leader is active
 replicaCount: 1

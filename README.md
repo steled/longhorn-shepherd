@@ -84,10 +84,13 @@ without authentication. Besides the controller-runtime metrics there are:
 |--------|---------|
 | `longhorn_shepherd_node_replicas{node}` | replicas of attached volumes running on the node |
 | `longhorn_shepherd_replica_skew` | difference between the most and the least loaded node |
+| `longhorn_shepherd_move_in_progress{volume}` | 1 while a replica of the volume is being moved |
 | `longhorn_shepherd_plan_reason{reason}` | 1 for the current reason (see above, or `MovePlanned`), 0 for all others |
 
 With the VictoriaMetrics operator, `metrics.vmServiceScrape.enabled` creates the scrape config and
-`metrics.vmRule.enabled` an alert that fires while the skew stays above `policy.maxSkew`.
+`metrics.vmRule.enabled` two alerts: `LonghornReplicasUnbalanced` while the skew stays above
+`policy.maxSkew`, and `LonghornReplicaMoveStuck` when one move takes longer than
+`metrics.vmRule.moveFor`.
 
 ## Requirements and limitations
 
