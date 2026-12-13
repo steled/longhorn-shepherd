@@ -56,10 +56,9 @@ func removeReplica(s *State, i int) {
 	s.Replicas = append(s.Replicas[:i], s.Replicas[i+1:]...)
 }
 
+// unschedulable is what Longhorn does if no node passes its check: it sets the
+// condition and creates no replica.
 func unschedulable(s *State) {
-	addReplica(s, "")
-	s.Replicas[2].Status.CurrentState = longhorn.InstanceStateStopped
-	delete(s.Engines[0].Status.ReplicaModeMap, added)
 	s.Volumes[0].Status.Conditions = []longhorn.Condition{{
 		Type: longhorn.VolumeConditionTypeScheduled, Status: longhorn.ConditionStatusFalse,
 		Reason: longhorn.VolumeConditionReasonReplicaSchedulingFailure,
@@ -102,6 +101,19 @@ func TestMoveInProgress(t *testing.T) {
 		{name: "detached after the rebuild", state: with(rebuilt, detached)},
 		{name: "detached before the delete", state: with(scaledDown, detached)},
 		{name: "no node for the new replica", state: with(started, unschedulable), want: ActionAbort},
+		{
+			name: "new replica created, but not placed",
+			state: with(started, func(s *State) {
+				unschedulable(s)
+				addReplica(s, "")
+				delete(s.Engines[0].Status.ReplicaModeMap, added)
+			}),
+			want: ActionAbort,
+		},
+		{
+			name:  "scheduling failure reported while a replica is being built",
+			state: with(started, func(s *State) { unschedulable(s); addReplica(s, n2) }),
+		},
 		{name: "scaled down", state: scaledDown, want: ActionDeleteReplica, replica: source},
 		{
 			name:  "scaled down, but degraded",
