@@ -39,7 +39,6 @@ spec:
             - --longhorn-namespace={{ .Values.longhornNamespace }}
             {{- if .Values.metrics.enabled }}
             - --metrics-bind-address=:8080
-            - --metrics-secure=false
             {{- end }}
           ports:
             - name: health
