@@ -15,6 +15,10 @@ policy:
 metrics:
   # -- Serve Prometheus metrics over plain HTTP on port 8080 and create a Service for it
   enabled: true
+  # -- Who may reach the metrics port, as `from` of a NetworkPolicy, e.g. `[{namespaceSelector:
+  # {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]`. Empty creates no NetworkPolicy. A mesh
+  # that tunnels traffic, such as Istio ambient, needs its own port allowed, which this does not do.
+  networkPolicyFrom: []
   vmServiceScrape:
     # -- Create a VMServiceScrape (needs the VictoriaMetrics operator)
     enabled: false

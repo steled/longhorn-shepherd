@@ -85,7 +85,7 @@ The moves are reported as Events `MoveStarted`, `ReplicaRemoved`, `MoveFinished`
 ## Metrics
 
 The chart serves Prometheus metrics on port 8080 (`metrics.enabled`, on by default) over plain HTTP
-without authentication. Besides the controller-runtime metrics there are:
+without authentication; `metrics.networkPolicyFrom` limits who may reach them. Besides the controller-runtime metrics there are:
 
 | Metric | Meaning |
 |--------|---------|
