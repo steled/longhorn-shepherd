@@ -113,7 +113,7 @@ longhorn_shepherd_replica_skew 2
 		Expect(k8sClient.Status().Update(ctx, &volume)).To(Succeed())
 		setSetting := func(value string) {
 			var setting longhorn.Setting
-			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: "replica-auto-balance"}, &setting)).To(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: autoBalance}, &setting)).To(Succeed())
 			setting.Value = value
 			Expect(k8sClient.Update(ctx, &setting)).To(Succeed())
 		}
@@ -142,6 +142,55 @@ longhorn_shepherd_replica_skew 2
 		} {
 			Expect(apierrors.IsForbidden(err)).To(BeTrue(), "%s: %v", what, err)
 		}
+	})
+
+	It("raises Longhorn's timeouts while a node is cordoned", func() {
+		DeferCleanup(deleteAll)
+		const first, second = "node-1", "node-2"
+		createNode(first)
+		createNode(second)
+		createVolume(firstVolume, first, second)
+		interval := &longhorn.Setting{
+			ObjectMeta: metav1.ObjectMeta{Name: balance.SettingReplenishmentWait, Namespace: longhornNamespace},
+			Value:      "420",
+		}
+		Expect(k8sClient.Create(ctx, interval)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, interval)).To(Succeed()) })
+
+		asController := startManager()
+		policy := newPolicy(false)
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(policy), policy)).To(Succeed())
+		policy.Spec.Maintenance = &shepherdv1alpha1.MaintenanceSpec{}
+		Expect(k8sClient.Update(ctx, policy)).To(Succeed())
+		Expect(policy.Spec.Maintenance.ReplenishmentWaitInterval.Duration).To(Equal(time.Hour))
+
+		cordon := func(on bool) {
+			var node corev1.Node
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: first}, &node)).To(Succeed())
+			node.Spec.Unschedulable = on
+			Expect(k8sClient.Update(ctx, &node)).To(Succeed())
+		}
+		expect := func(value string, stale int) {
+			Eventually(func(g Gomega) {
+				var setting longhorn.Setting
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(interval), &setting)).To(Succeed())
+				g.Expect(setting.Value).To(Equal(value))
+				var volume longhorn.Volume
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: firstVolume}, &volume)).To(Succeed())
+				g.Expect(volume.Spec.StaleReplicaTimeout).To(Equal(stale))
+			}).Should(Succeed())
+		}
+
+		cordon(true)
+		expect("3600", 240)
+		cordon(false)
+		expect("420", 30)
+
+		// No other setting may be changed.
+		var other longhorn.Setting
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: autoBalance}, &other)).To(Succeed())
+		patch := client.RawPatch(types.MergePatchType, []byte(`{"value":"best-effort"}`))
+		Expect(apierrors.IsForbidden(asController.Patch(ctx, &other, patch, client.DryRunAll))).To(BeTrue())
 	})
 
 	It("tries another volume after a move was aborted", func() {
@@ -434,7 +483,8 @@ func createVolume(name string, nodes ...string) {
 		return metav1.ObjectMeta{Name: name + suffix, Namespace: longhornNamespace}
 	}
 	volume := &longhorn.Volume{ObjectMeta: meta(""), Spec: longhorn.VolumeSpec{
-		NumberOfReplicas: 2,
+		NumberOfReplicas:    2,
+		StaleReplicaTimeout: 30,
 		// the CRD rejects empty enum values
 		AccessMode:                  longhorn.AccessModeReadWriteOnce,
 		BackupBlockSize:             2 * 1024 * 1024,

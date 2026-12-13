@@ -18,7 +18,8 @@
 
 ## Projektregeln
 
-- Auf `longhorn.io` nur `get`/`list`/`watch`, dazu `patch` auf `volumes` und `delete` auf `replicas`. Geschrieben
+- Auf `longhorn.io` nur `get`/`list`/`watch`, dazu `patch` auf `volumes` und auf das Setting
+  `replica-replenishment-wait-interval` und `delete` auf `replicas`. Geschrieben
   wird nur bei `dryRun: false`.
 - Die Entscheidungslogik in `internal/balance` bleibt frei von Seiteneffekten und wird dort getestet.
 - Das Repo ist öffentlich: keine IPs, Zugangsdaten, E-Mail-Adressen oder kubeconfig-Inhalte committen.

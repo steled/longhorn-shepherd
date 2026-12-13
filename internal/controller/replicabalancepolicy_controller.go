@@ -26,8 +26,9 @@ import (
 const policyName = "default"
 
 // ReplicaBalancePolicyReconciler reports how replicas are distributed and, with
-// dryRun off, moves them. Of Longhorn's objects it only patches volumes and
-// deletes replicas.
+// dryRun off, moves them and raises Longhorn's timeouts during a maintenance. Of
+// Longhorn's objects it only patches volumes and one setting, and deletes
+// replicas.
 type ReplicaBalancePolicyReconciler struct {
 	client.Client
 	// APIReader reads past the cache; everything is checked with it before a write.
@@ -47,6 +48,7 @@ type ReplicaBalancePolicyReconciler struct {
 // +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=nodes;volumes;replicas;engines;settings,verbs=get;list;watch
 // +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=volumes,verbs=patch
 // +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=replicas,verbs=delete
+// +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=settings,resourceNames=replica-replenishment-wait-interval,verbs=patch
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
@@ -69,6 +71,7 @@ func (r *ReplicaBalancePolicyReconciler) Reconcile(ctx context.Context, req ctrl
 	if err := r.Get(ctx, req.NamespacedName, &policy); err != nil {
 		if apierrors.IsNotFound(err) {
 			planMetrics.set(nil)
+			maintenanceExpired.Set(0)
 			r.unbalancedSince = time.Time{}
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -87,16 +90,34 @@ func (r *ReplicaBalancePolicyReconciler) Reconcile(ctx context.Context, req ctrl
 		r.unbalancedSince = state.Now
 	}
 
+	maintenance := balance.Maintain(state)
+
 	planMetrics.set(&plan)
-	if err := r.record(ctx, &policy, plan, dryRun); err != nil {
+	setMaintenanceMetric(maintenance)
+	if err := r.record(ctx, &policy, plan, maintenance, dryRun); err != nil {
 		return ctrl.Result{}, err
 	}
-	if !dryRun && (plan.Move != nil || plan.Step != nil) {
+	switch {
+	case dryRun:
+	case maintenance.Setting != nil || maintenance.Volume != nil:
+		// It comes before a move: it cannot wait.
+		if err := r.maintain(ctx, &policy); err != nil {
+			return ctrl.Result{}, err
+		}
+	case plan.Move != nil || plan.Step != nil:
 		if err := r.act(ctx, &policy, plan); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
-	return ctrl.Result{RequeueAfter: plan.RequeueAfter}, nil
+	return ctrl.Result{RequeueAfter: sooner(plan.RequeueAfter, maintenance.RequeueAfter)}, nil
+}
+
+// sooner returns the shorter of the two waits that is set.
+func sooner(a, b time.Duration) time.Duration {
+	if a <= 0 || (b > 0 && b < a) {
+		return b
+	}
+	return a
 }
 
 // observe reads everything a decision is based on.
@@ -122,7 +143,18 @@ func (r *ReplicaBalancePolicyReconciler) observe(ctx context.Context, reader cli
 	if policy.Spec.StabilizationWindow != nil {
 		window = policy.Spec.StabilizationWindow.Duration
 	}
+	var maintenance *balance.Maintenance
+	if m := policy.Spec.Maintenance; m != nil {
+		maintenance = &balance.Maintenance{}
+		if m.ReplenishmentWaitInterval != nil {
+			maintenance.Wait = m.ReplenishmentWaitInterval.Duration
+		}
+		if m.MaxDuration != nil {
+			maintenance.Max = m.MaxDuration.Duration
+		}
+	}
 	return balance.State{
+		Maintenance:         maintenance,
 		Now:                 time.Now(),
 		StabilizationWindow: window,
 		MaxSkew:             int(policy.Spec.MaxSkew),
@@ -138,7 +170,9 @@ func (r *ReplicaBalancePolicyReconciler) observe(ctx context.Context, reader cli
 }
 
 // record writes the plan to the status and emits an event for a new move.
-func (r *ReplicaBalancePolicyReconciler) record(ctx context.Context, policy *shepherdv1alpha1.ReplicaBalancePolicy, plan balance.Result, dryRun bool) error {
+func (r *ReplicaBalancePolicyReconciler) record(ctx context.Context, policy *shepherdv1alpha1.ReplicaBalancePolicy,
+	plan balance.Result, maintenance balance.MaintenanceResult, dryRun bool,
+) error {
 	old := policy.Status.DeepCopy()
 	status := &policy.Status
 
@@ -168,6 +202,8 @@ func (r *ReplicaBalancePolicyReconciler) record(ctx context.Context, policy *she
 		ObservedGeneration: policy.Generation,
 	})
 
+	recordMaintenance(policy, maintenance, dryRun)
+
 	if equality.Semantic.DeepEqual(old, status) {
 		return nil
 	}
@@ -178,6 +214,29 @@ func (r *ReplicaBalancePolicyReconciler) record(ctx context.Context, policy *she
 		r.Recorder.Eventf(policy, nil, corev1.EventTypeNormal, string(plan.Reason), "Plan", "%s", message)
 	}
 	return nil
+}
+
+// recordMaintenance sets the condition, or removes it if there is nothing to say.
+func recordMaintenance(policy *shepherdv1alpha1.ReplicaBalancePolicy, m balance.MaintenanceResult, dryRun bool) {
+	if policy.Spec.Maintenance == nil && m.Setting == nil && m.Volume == nil {
+		meta.RemoveStatusCondition(&policy.Status.Conditions, shepherdv1alpha1.ConditionMaintenance)
+		return
+	}
+	status := metav1.ConditionFalse
+	if m.Phase == balance.PhaseActive || m.Phase == balance.PhaseRecovering {
+		status = metav1.ConditionTrue
+	}
+	message := m.Message
+	if dryRun && m.Phase != balance.PhaseInactive {
+		message += " (dry run, nothing is changed)"
+	}
+	meta.SetStatusCondition(&policy.Status.Conditions, metav1.Condition{
+		Type:               shepherdv1alpha1.ConditionMaintenance,
+		Status:             status,
+		Reason:             string(m.Phase),
+		Message:            message,
+		ObservedGeneration: policy.Generation,
+	})
 }
 
 // SetupWithManager sets up the controller with the Manager.

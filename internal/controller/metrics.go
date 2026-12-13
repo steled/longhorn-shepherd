@@ -20,10 +20,23 @@ var (
 		"1 for the reason of the last plan, 0 for all others.", []string{"reason"}, nil)
 
 	planMetrics = &planCollector{}
+
+	maintenanceExpired = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "longhorn_shepherd_maintenance_expired",
+		Help: "1 while a node stays cordoned longer than maintenance.maxDuration.",
+	})
 )
 
+func setMaintenanceMetric(m balance.MaintenanceResult) {
+	value := 0.0
+	if m.Phase == balance.PhaseExpired {
+		value = 1
+	}
+	maintenanceExpired.Set(value)
+}
+
 func init() {
-	metrics.Registry.MustRegister(planMetrics)
+	metrics.Registry.MustRegister(planMetrics, maintenanceExpired)
 }
 
 // planCollector exposes the last plan. It reports nothing until there is one,

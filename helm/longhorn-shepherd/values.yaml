@@ -11,6 +11,13 @@ policy:
   stabilizationWindow: 30m
   # -- Tolerated difference in replica count between nodes
   maxSkew: 1
+  maintenance:
+    # -- Let Longhorn wait longer while a node is cordoned (writes only with `dryRun: false`)
+    enabled: false
+    # -- How long Longhorn waits for a lost replica before it builds a new one, while a node is cordoned
+    replenishmentWaitInterval: 1h
+    # -- How long after the cordon Longhorn's values are restored even if the node has not returned
+    maxDuration: 4h
 
 metrics:
   # -- Serve Prometheus metrics over plain HTTP on port 8080 and create a Service for it
