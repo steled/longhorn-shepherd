@@ -47,6 +47,7 @@ rules:
   resources:
   - engines
   - nodes
+  - settings
   verbs:
   - get
   - list

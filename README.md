@@ -48,6 +48,7 @@ reported as an Event. The reason of the `MovePlanned` condition says why nothing
 | `MoveInProgress` | a volume is marked as being moved; the message says what it is waiting for |
 | `NoCandidate` | unbalanced, but no volume can be moved |
 | `TargetDiskNotSchedulable` | unbalanced, but no least loaded node has a schedulable disk |
+| `UnsafeLonghornSetting` | unbalanced, but a global Longhorn setting does not allow moving; the message names it |
 
 A move takes a volume with two replicas from a most loaded node to a least loaded node. Detached
 volumes and their replicas are ignored. A move starts only after the imbalance has lasted for
@@ -101,8 +102,9 @@ With the VictoriaMetrics operator, `metrics.vmServiceScrape.enabled` creates the
 ## Requirements and limitations
 
 - Developed against Longhorn v1.13.0.
-- Moving requires Longhorn's `replica-auto-balance` to be `disabled` and
-  `replica-soft-anti-affinity` to be `false`; the operator does not check these global settings.
+- Moving requires Longhorn's global settings `replica-auto-balance` to be `disabled` and
+  `replica-soft-anti-affinity` to be `false`. Otherwise nothing is moved and a running move waits,
+  also for volumes that override the setting.
 - Not moved are volumes with data locality, volumes that enable auto-balance or replica soft
   anti-affinity themselves, and volumes in an engine upgrade.
 - Longhorn's `disable-scheduling-on-cordoned-node` has to be `true` (the default). Kubernetes does

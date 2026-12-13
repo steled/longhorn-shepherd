@@ -30,10 +30,17 @@ func cluster(placement ...[]string) State {
 		s.KubeNodes = append(s.KubeNodes, kubeNode(name, since))
 		s.Nodes = append(s.Nodes, longhornNode(name, since))
 	}
+	s.Settings = []longhorn.Setting{
+		setting("replica-auto-balance", "disabled"), setting("replica-soft-anti-affinity", "false"),
+	}
 	for i, nodes := range placement {
 		s.addVolume(fmt.Sprintf("vol-%02d", i), nodes...)
 	}
 	return s
+}
+
+func setting(name, value string) longhorn.Setting {
+	return longhorn.Setting{ObjectMeta: metav1.ObjectMeta{Name: name}, Value: value}
 }
 
 func kubeNode(name string, since time.Time) corev1.Node {
@@ -405,6 +412,22 @@ func TestAbortedVolumesAreTriedLast(t *testing.T) {
 	s.Aborted[secondVolume] = now.Add(-time.Hour)
 	if got := Plan(s); got.Move == nil || got.Move.Volume != secondVolume {
 		t.Errorf("got %+v", got)
+	}
+}
+
+func TestUnsafeLonghornSettings(t *testing.T) {
+	for name, change := range map[string]func(*State){
+		"auto-balance":       func(s *State) { s.Settings[0].Value = "least-effort" },
+		"soft anti-affinity": func(s *State) { s.Settings[1].Value = "true" },
+		"setting missing":    func(s *State) { s.Settings = s.Settings[:1] },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := oneNodeEmpty()
+			change(&s)
+			if got := Plan(s); got.Move != nil || got.Reason != ReasonUnsafeLonghornSetting || !got.Unbalanced {
+				t.Errorf("got %+v", got)
+			}
+		})
 	}
 }
 

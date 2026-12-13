@@ -51,6 +51,9 @@ func nextStep(s State, v longhorn.Volume, from string) Result {
 	if _, problem := nodesStableSince(s.KubeNodes, s.Nodes); problem != "" {
 		return wait("waiting, %s", problem)
 	}
+	if problem := unsafeSetting(s.Settings); problem != "" {
+		return wait("waiting, %s", problem)
+	}
 	if v.Status.State != longhorn.VolumeStateAttached {
 		return wait("waiting, the volume is %s", v.Status.State)
 	}

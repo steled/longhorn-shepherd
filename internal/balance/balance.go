@@ -34,12 +34,14 @@ const (
 	ReasonNoCandidate       Reason = "NoCandidate"
 
 	ReasonTargetDiskNotSchedulable Reason = "TargetDiskNotSchedulable"
+	ReasonUnsafeLonghornSetting    Reason = "UnsafeLonghornSetting"
 )
 
 // Reasons lists every Reason.
 var Reasons = []Reason{
 	ReasonMovePlanned, ReasonBalanced, ReasonMoveInProgress, ReasonNodeNotReady, ReasonStabilizing,
 	ReasonRebuildInProgress, ReasonVolumeNotHealthy, ReasonNoCandidate, ReasonTargetDiskNotSchedulable,
+	ReasonUnsafeLonghornSetting,
 }
 
 // State is everything a decision is based on.
@@ -59,6 +61,8 @@ type State struct {
 	Volumes   []longhorn.Volume
 	Replicas  []longhorn.Replica
 	Engines   []longhorn.Engine
+	// Settings are Longhorn's global settings.
+	Settings []longhorn.Setting
 }
 
 // Move moves one replica of a volume from one node to another.
@@ -109,11 +113,38 @@ func Plan(s State) Result {
 		res = nextMove(s, volumes, active, placed, counts)
 	}
 	if res.Move != nil {
-		res = persisted(s, res)
+		if problem := unsafeSetting(s.Settings); problem != "" {
+			res = because(ReasonUnsafeLonghornSetting, "%s", problem)
+		} else {
+			res = persisted(s, res)
+		}
 	}
 	res.Counts = counts
 	res.Unbalanced = skew(counts) > s.MaxSkew
 	return res
+}
+
+// unsafeSetting describes the first global Longhorn setting that makes moving
+// unsafe, or returns nothing. With auto-balance Longhorn deletes replicas on its
+// own, so that both could delete one; with soft anti-affinity it may build the
+// third replica next to another. A volume's own setting does not lift this.
+func unsafeSetting(settings []longhorn.Setting) string {
+	for _, want := range []struct {
+		name   string
+		values []string
+	}{
+		{"replica-auto-balance", []string{string(longhorn.ReplicaAutoBalanceDisabled), string(longhorn.ReplicaAutoBalanceIgnored)}},
+		{"replica-soft-anti-affinity", []string{"false"}},
+	} {
+		i := slices.IndexFunc(settings, func(s longhorn.Setting) bool { return s.Name == want.name })
+		if i < 0 {
+			return fmt.Sprintf("Longhorn setting %s not found", want.name)
+		}
+		if !slices.Contains(want.values, settings[i].Value) {
+			return fmt.Sprintf("Longhorn setting %s is %q, it has to be %q", want.name, settings[i].Value, want.values[0])
+		}
+	}
+	return ""
 }
 
 // persisted holds a move back until the imbalance has lasted for the whole
