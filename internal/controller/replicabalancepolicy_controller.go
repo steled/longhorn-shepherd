@@ -35,9 +35,11 @@ type ReplicaBalancePolicyReconciler struct {
 	Recorder          events.EventRecorder
 	LonghornNamespace string
 
-	// unbalancedSince is only kept in memory: after a restart a move starts later.
-	// Reconciles do not run concurrently.
+	// Both are only kept in memory: after a restart a move starts later, and a
+	// volume whose move failed may be tried first again. Reconciles do not run
+	// concurrently.
 	unbalancedSince time.Time
+	aborted         map[string]time.Time
 }
 
 // +kubebuilder:rbac:groups=shepherd.steled.github.io,resources=replicabalancepolicies,verbs=get;list;watch
@@ -123,6 +125,7 @@ func (r *ReplicaBalancePolicyReconciler) observe(ctx context.Context, reader cli
 		StabilizationWindow: window,
 		MaxSkew:             int(policy.Spec.MaxSkew),
 		UnbalancedSince:     r.unbalancedSince,
+		Aborted:             r.aborted,
 		KubeNodes:           kubeNodes.Items,
 		Nodes:               nodes.Items,
 		Volumes:             volumes.Items,
