@@ -21,6 +21,10 @@ helm install longhorn-shepherd oci://ghcr.io/steled/charts/longhorn-shepherd \
 
 Set `longhornNamespace` if Longhorn is not installed in `longhorn`.
 
+By default the operator only reports what it would do. With `policy.dryRun=false` it moves replicas;
+see the [project README](https://github.com/steled/longhorn-shepherd#moving-replicas) for how, and
+for what Longhorn's settings have to be.
+
 The CRD is in `crds/`: Helm installs it, but does not update it on `helm upgrade`. Apply it by hand
 after an upgrade that changes it.
 

@@ -68,10 +68,12 @@ Each step follows from the objects, so a restarted operator continues where it w
 the annotation that have three replicas are left alone.
 
 - While a node is not Ready or not schedulable, or the volume is detached, the move waits.
-- If Longhorn finds no place for the third replica, or that replica is lost, the move is aborted and
-  the volume has two replicas again. The next attempt is made after `stabilizationWindow`.
+- The move is aborted, and the volume has two replicas again, if Longhorn finds no place for the
+  third replica, that replica is lost, or somebody else changes the replica count. The next attempt
+  is made after `stabilizationWindow`.
+- `status.plannedMove` is empty while a move runs; the condition's message says what it is doing.
 - Setting `dryRun: true` pauses a running move. The volume may keep three replicas until it is set to
-  `false` again.
+  `false` again. If a GitOps tool manages the policy, change the value there.
 
 The moves are reported as Events `MoveStarted`, `ReplicaRemoved`, `MoveFinished` and `MoveAborted`.
 
@@ -105,8 +107,9 @@ With the VictoriaMetrics operator, `metrics.vmServiceScrape.enabled` creates the
 - Longhorn chooses where a new replica is built. The planned target is certain only with three nodes.
 - Only the target of a move needs a disk that Longhorn reports as schedulable, so that replicas can
   be moved away from a full node.
-- The size of a volume is not compared with the free space on the target. Node and disk selectors and
-  data locality are not taken into account.
+- The size of a volume is not compared with the free space on the target, and node and disk selectors
+  are not taken into account. If Longhorn then cannot place the replica, the move is aborted and
+  tried again after `stabilizationWindow`, possibly with the same volume.
 
 ## Development
 
