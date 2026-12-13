@@ -3,7 +3,7 @@ kind: ReplicaBalancePolicy
 metadata:
   name: default
 spec:
-  dryRun: true
-  stabilizationWindow: 30m # all nodes Ready and schedulable for this long
+  dryRun: true # false: move replicas
+  stabilizationWindow: 30m # nodes Ready and schedulable, and the imbalance present, for this long
   maxSkew: 1 # tolerated difference in replica count between nodes
   maxConcurrentMoves: 1
