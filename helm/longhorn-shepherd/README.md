@@ -48,6 +48,7 @@ after an upgrade that changes it.
 | imagePullSecrets | list | `[]` | Image pull secrets for private registries (e.g. `[{name: my-pull-secret}]`) |
 | longhornNamespace | string | `"longhorn"` | Namespace Longhorn is installed in. The operator reads Longhorn's objects there and gets a Role in that namespace only. |
 | metrics.enabled | bool | `true` | Serve Prometheus metrics over plain HTTP on port 8080 and create a Service for it |
+| metrics.networkPolicyFrom | list | `[]` | Who may reach the metrics port, as `from` of a NetworkPolicy, e.g. `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}}]`. Empty creates no NetworkPolicy. A mesh that tunnels traffic, such as Istio ambient, needs its own port allowed, which this does not do. |
 | metrics.vmRule.enabled | bool | `false` | Create a VMRule that alerts on a lasting skew and on a stuck move (needs the VictoriaMetrics operator) |
 | metrics.vmRule.for | string | `"2h"` | How long the skew must exceed `policy.maxSkew` before the alert fires |
 | metrics.vmRule.moveFor | string | `"1h"` | How long one volume must be moving before the alert fires |
