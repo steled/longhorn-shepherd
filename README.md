@@ -8,7 +8,7 @@ per volume, not across the cluster. longhorn-shepherd looks at the whole cluster
 > [!NOTE]
 > By default the operator only **reports** the distribution and the next move it would make
 > (`dryRun: true`). With `dryRun: false` it moves replicas. Its only write permissions on Longhorn
-> objects are patching volumes and deleting replicas.
+> objects are patching volumes and one setting, and deleting replicas.
 
 ## Install
 
@@ -33,6 +33,9 @@ spec:
   stabilizationWindow: 30m  # nodes Ready and schedulable, and the imbalance present, for this long
   maxSkew: 1                # tolerated difference in replica count between nodes
   maxConcurrentMoves: 1     # only 1 is supported so far
+  maintenance:              # optional, see "Maintenance mode"
+    replenishmentWaitInterval: 1h
+    maxDuration: 4h
 ```
 
 `status.nodes` holds the replica count per node and `status.plannedMove` the next move, which is also
@@ -82,6 +85,39 @@ the annotation that have three replicas are left alone.
 
 The moves are reported as Events `MoveStarted`, `ReplicaRemoved`, `MoveFinished` and `MoveAborted`.
 
+## Maintenance mode
+
+Longhorn builds new replicas for a node that is away for longer than its
+`replica-replenishment-wait-interval`. With `spec.maintenance` set (chart:
+`policy.maintenance.enabled`) and `dryRun: false`, cordoning a node makes Longhorn wait longer:
+
+1. The global setting `replica-replenishment-wait-interval` is raised to `replenishmentWaitInterval`,
+   unless it is longer already.
+2. Volumes with a replica on a cordoned node get a `staleReplicaTimeout` of `maxDuration`, unless it
+   is longer already or `0`. Longhorn would otherwise remove the lost replica after that timeout and
+   build a new one at once.
+3. Once no node is cordoned, all nodes are ready and schedulable and all attached volumes are healthy,
+   the old values come back.
+
+If that takes longer than `maxDuration`, the old values come back anyway, with a `MaintenanceExpired`
+event; a node that is still cordoned does not start a new maintenance. The old values are noted in
+annotations (`shepherd.steled.github.io/maintenance-*`) on the setting and the volumes, so a restarted
+operator can restore them. A value that somebody else changes in the meantime is left as it is. The
+condition `Maintenance` of the policy says where things stand, and Events report `MaintenanceStarted`,
+`MaintenanceEnded` and `MaintenanceExpired`.
+
+Limitations:
+
+- Cordon the node **before** it goes down. A node that fails without it gets no maintenance.
+- A starting `longhorn-manager` sets the configured interval again, also the one of the rebooted node
+  while that node returns. The operator raises it right after. If Longhorn looks at a volume in
+  between, it builds a new replica as without the maintenance mode. No data is lost by that.
+- `dryRun: true` during a maintenance leaves the raised values, also past `maxDuration`.
+- `helm upgrade` does not update CRDs. With an old CRD, `spec.maintenance` is silently dropped, so
+  apply the chart's CRD first. Argo CD updates it.
+- Deleting the policy during a maintenance leaves the raised values. Remove `spec.maintenance` instead
+  and wait for the old values.
+
 ## Metrics
 
 The chart serves Prometheus metrics on port 8080 (`metrics.enabled`, on by default) over plain HTTP
@@ -93,11 +129,12 @@ without authentication; `metrics.networkPolicyFrom` limits who may reach them. B
 | `longhorn_shepherd_replica_skew` | difference between the most and the least loaded node |
 | `longhorn_shepherd_move_in_progress{volume}` | 1 while a replica of the volume is being moved |
 | `longhorn_shepherd_plan_reason{reason}` | 1 for the current reason (see above, or `MovePlanned`), 0 for all others |
+| `longhorn_shepherd_maintenance_expired` | 1 while a node stays cordoned longer than `maintenance.maxDuration` |
 
 With the VictoriaMetrics operator, `metrics.vmServiceScrape.enabled` creates the scrape config and
-`metrics.vmRule.enabled` two alerts: `LonghornReplicasUnbalanced` while the skew stays above
-`policy.maxSkew`, and `LonghornReplicaMoveStuck` when one move takes longer than
-`metrics.vmRule.moveFor`.
+`metrics.vmRule.enabled` three alerts: `LonghornReplicasUnbalanced` while the skew stays above
+`policy.maxSkew`, `LonghornReplicaMoveStuck` when one move takes longer than
+`metrics.vmRule.moveFor`, and `LonghornShepherdMaintenanceExpired`.
 
 ## Requirements and limitations
 

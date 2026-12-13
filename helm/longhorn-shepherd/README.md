@@ -60,6 +60,9 @@ after an upgrade that changes it.
 | podSecurityContext | object | `{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}` | Pod-level security context |
 | policy.dryRun | bool | `true` | Only report the next move. Set to `false` to let the operator move replicas |
 | policy.enabled | bool | `true` | Create the ReplicaBalancePolicy `default` |
+| policy.maintenance.enabled | bool | `false` | Let Longhorn wait longer while a node is cordoned (writes only with `dryRun: false`) |
+| policy.maintenance.maxDuration | string | `"4h"` | How long after the cordon Longhorn's values are restored even if the node has not returned |
+| policy.maintenance.replenishmentWaitInterval | string | `"1h"` | How long Longhorn waits for a lost replica before it builds a new one, while a node is cordoned |
 | policy.maxSkew | int | `1` | Tolerated difference in replica count between nodes |
 | policy.stabilizationWindow | string | `"30m"` | How long all nodes must have been Ready and schedulable, and how long the imbalance must have lasted |
 | replicaCount | int | `1` | Number of pod replicas; only the elected leader is active |

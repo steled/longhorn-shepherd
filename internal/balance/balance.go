@@ -63,6 +63,8 @@ type State struct {
 	Engines   []longhorn.Engine
 	// Settings are Longhorn's global settings.
 	Settings []longhorn.Setting
+	// Maintenance is nil if the maintenance mode is off.
+	Maintenance *Maintenance
 }
 
 // Move moves one replica of a volume from one node to another.

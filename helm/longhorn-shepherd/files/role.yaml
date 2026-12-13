@@ -63,6 +63,14 @@ rules:
   - watch
 - apiGroups:
   - longhorn.io
+  resourceNames:
+  - replica-replenishment-wait-interval
+  resources:
+  - settings
+  verbs:
+  - patch
+- apiGroups:
+  - longhorn.io
   resources:
   - volumes
   verbs:

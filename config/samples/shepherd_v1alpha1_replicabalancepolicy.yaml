@@ -7,3 +7,6 @@ spec:
   stabilizationWindow: 30m # nodes Ready and schedulable, and the imbalance present, for this long
   maxSkew: 1 # tolerated difference in replica count between nodes
   maxConcurrentMoves: 1
+  # maintenance: # uncomment to let Longhorn wait longer while a node is cordoned
+  #   replenishmentWaitInterval: 1h
+  #   maxDuration: 4h

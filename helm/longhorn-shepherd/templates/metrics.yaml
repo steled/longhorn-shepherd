@@ -73,6 +73,16 @@ spec:
             description: >-
               The replica count of the nodes differs by {{ "{{ $value }}" }}. See
               kubectl get replicabalancepolicy default for the reason.
+        - alert: LonghornShepherdMaintenanceExpired
+          expr: longhorn_shepherd_maintenance_expired == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: A node stays cordoned for longer than a maintenance may take
+            description: >-
+              Longhorn's timeouts are back to their old values. Uncordon the node, or
+              expect Longhorn to rebuild its replicas elsewhere.
         - alert: LonghornReplicaMoveStuck
           # last_over_time bridges a restart of the operator
           expr: max by (volume) (last_over_time(longhorn_shepherd_move_in_progress[5m])) == 1

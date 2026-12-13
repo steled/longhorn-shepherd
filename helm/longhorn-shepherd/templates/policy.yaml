@@ -12,4 +12,11 @@ spec:
   dryRun: {{ .Values.policy.dryRun }}
   stabilizationWindow: {{ .Values.policy.stabilizationWindow | quote }}
   maxSkew: {{ .Values.policy.maxSkew }}
+  {{- with .Values.policy.maintenance }}
+  {{- if .enabled }}
+  maintenance:
+    replenishmentWaitInterval: {{ .replenishmentWaitInterval | quote }}
+    maxDuration: {{ .maxDuration | quote }}
+  {{- end }}
+  {{- end }}
 {{- end }}

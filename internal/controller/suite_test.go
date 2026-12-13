@@ -25,7 +25,10 @@ import (
 	// +kubebuilder:scaffold:imports
 )
 
-const longhornNamespace = "longhorn"
+const (
+	longhornNamespace = "longhorn"
+	autoBalance       = "replica-auto-balance"
+)
 
 var (
 	ctx       = context.Background()
@@ -65,7 +68,7 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 
 	Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: longhornNamespace}})).To(Succeed())
-	for name, value := range map[string]string{"replica-auto-balance": "disabled", "replica-soft-anti-affinity": "false"} {
+	for name, value := range map[string]string{autoBalance: "disabled", "replica-soft-anti-affinity": "false"} {
 		setting := &longhorn.Setting{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: longhornNamespace}, Value: value}
 		Expect(k8sClient.Create(ctx, setting)).To(Succeed())
 	}

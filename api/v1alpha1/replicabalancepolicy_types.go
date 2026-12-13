@@ -34,6 +34,30 @@ type ReplicaBalancePolicySpec struct {
 	// +kubebuilder:validation:Maximum=1
 	// +optional
 	MaxConcurrentMoves int32 `json:"maxConcurrentMoves,omitempty"`
+
+	// maintenance makes Longhorn wait longer for the replicas of a cordoned node.
+	// Without it, Longhorn's timeouts are not touched.
+	// +optional
+	Maintenance *MaintenanceSpec `json:"maintenance,omitempty"`
+}
+
+// MaintenanceSpec says how long Longhorn waits while a node is cordoned.
+type MaintenanceSpec struct {
+	// replenishmentWaitInterval is how long Longhorn waits for a lost replica
+	// before it builds a new one, while a node is cordoned.
+	// +kubebuilder:default="1h"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(s|m|h))+$`
+	// +optional
+	ReplenishmentWaitInterval *metav1.Duration `json:"replenishmentWaitInterval,omitempty"`
+
+	// maxDuration is how long after the cordon Longhorn's values are restored
+	// even if the node has not returned.
+	// +kubebuilder:default="4h"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(s|m|h))+$`
+	// +optional
+	MaxDuration *metav1.Duration `json:"maxDuration,omitempty"`
 }
 
 // NodeReplicas is the number of replicas of attached volumes running on a node.
@@ -52,6 +76,10 @@ type PlannedMove struct {
 // ConditionMovePlanned is True while status.plannedMove is set. Its reason says
 // why no move is planned otherwise.
 const ConditionMovePlanned = "MovePlanned"
+
+// ConditionMaintenance is True while Longhorn's timeouts are raised or, in a dry
+// run, would be. It is only set if the maintenance mode is on.
+const ConditionMaintenance = "Maintenance"
 
 // ReplicaBalancePolicyStatus is the last observed distribution and plan.
 type ReplicaBalancePolicyStatus struct {

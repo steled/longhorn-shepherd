@@ -89,6 +89,47 @@ func (r *ReplicaBalancePolicyReconciler) putBack(volume string) {
 	r.aborted[volume] = time.Now()
 }
 
+// maintain writes what the maintenance mode asks for, if the same follows from
+// objects read past the cache.
+func (r *ReplicaBalancePolicyReconciler) maintain(ctx context.Context, policy *shepherdv1alpha1.ReplicaBalancePolicy) error {
+	state, err := r.observe(ctx, r.APIReader, policy)
+	if err != nil {
+		return err
+	}
+	m := balance.Maintain(state)
+
+	var before, after client.Object
+	switch {
+	case m.Setting != nil:
+		for _, s := range state.Settings {
+			if s.Name == m.Setting.Name {
+				before, after = s.DeepCopy(), m.Setting
+			}
+		}
+	case m.Volume != nil:
+		for _, v := range state.Volumes {
+			if v.Name == m.Volume.Name {
+				before, after = v.DeepCopy(), m.Volume
+			}
+		}
+	default:
+		return nil
+	}
+	if err := r.Patch(ctx, after, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
+		return err
+	}
+
+	switch {
+	case m.Started:
+		r.event(policy, corev1.EventTypeNormal, "MaintenanceStarted", m.Message)
+	case m.Ended:
+		r.event(policy, corev1.EventTypeNormal, "MaintenanceEnded", m.Message)
+	case m.Phase == balance.PhaseExpired && m.Setting != nil:
+		r.event(policy, corev1.EventTypeWarning, "MaintenanceExpired", m.Message)
+	}
+	return nil
+}
+
 // patchVolume changes a volume, unless it was changed since it was read. It only
 // sends the changed fields, so that fields of a newer Longhorn are kept.
 func (r *ReplicaBalancePolicyReconciler) patchVolume(ctx context.Context, policy *shepherdv1alpha1.ReplicaBalancePolicy,

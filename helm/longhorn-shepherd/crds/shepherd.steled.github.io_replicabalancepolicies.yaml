@@ -61,6 +61,26 @@ spec:
                   dryRun only reports the next move without changing any Longhorn object. A
                   move that is already in progress is paused.
                 type: boolean
+              maintenance:
+                description: |-
+                  maintenance makes Longhorn wait longer for the replicas of a cordoned node.
+                  Without it, Longhorn's timeouts are not touched.
+                properties:
+                  maxDuration:
+                    default: 4h
+                    description: |-
+                      maxDuration is how long after the cordon Longhorn's values are restored
+                      even if the node has not returned.
+                    pattern: ^([0-9]+(\.[0-9]+)?(s|m|h))+$
+                    type: string
+                  replenishmentWaitInterval:
+                    default: 1h
+                    description: |-
+                      replenishmentWaitInterval is how long Longhorn waits for a lost replica
+                      before it builds a new one, while a node is cordoned.
+                    pattern: ^([0-9]+(\.[0-9]+)?(s|m|h))+$
+                    type: string
+                type: object
               maxConcurrentMoves:
                 default: 1
                 description: |-
