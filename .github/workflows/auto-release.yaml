@@ -25,13 +25,20 @@ permissions:
   actions: write
 
 jobs:
+  test:
+    name: Test
+    uses: ./.github/workflows/test.yaml
+    permissions:
+      contents: read
+
   auto-release:
     name: Determine version and tag
+    needs: test
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}

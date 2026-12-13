@@ -144,7 +144,7 @@ changing the API or a `+kubebuilder:rbac` marker.
 |----------|--------------|
 | Test | lint, tests, chart lint and an image build on pull requests and `main` |
 | Commitlint | checks that commits follow [Conventional Commits](https://www.conventionalcommits.org/) |
-| Auto Release | tags a new version when code, image or chart change on `main` (not for documentation, tests or workflows alone); `feat` raises the minor version, `!` the major, anything else the patch |
+| Auto Release | runs the tests and then tags a new version when code, image or chart change on `main` (not for documentation, tests or workflows alone); `feat` raises the minor version, `!` the major, anything else the patch |
 | Release | pushes image and chart to GHCR and creates the GitHub release |
 | Renovate | weekly dependency updates |
 | Renovate Manifests | adds regenerated files to Renovate's pull requests |
