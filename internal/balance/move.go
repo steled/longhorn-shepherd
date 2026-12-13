@@ -68,7 +68,7 @@ func nextStep(s State, v longhorn.Volume, from string) Result {
 
 	switch v.Spec.NumberOfReplicas {
 	case replicasWhileMoving:
-		if schedulingFailed(v, replicas) && len(nodes) >= replicasPerVolume {
+		if schedulingFailed(v) && !unsettled(replicas, healthy) && len(nodes) >= replicasPerVolume {
 			return do(ActionAbort, "", "no node can take the new replica")
 		}
 		if isHealthy && len(nodes) >= replicasWhileMoving {
@@ -81,8 +81,6 @@ func nextStep(s State, v longhorn.Volume, from string) Result {
 			return wait("waiting for the volume to be healthy")
 		}
 		var onSource []string
-		// unsettled: a replica that is not known to be healthy, but may become it.
-		unsettled := false
 		for _, r := range replicas {
 			// Longhorn's finalizer keeps a deleted replica around for a while.
 			if r.Spec.NodeID == from && r.DeletionTimestamp != nil {
@@ -91,8 +89,6 @@ func nextStep(s State, v longhorn.Volume, from string) Result {
 			if r.Spec.NodeID == from {
 				onSource = append(onSource, r.Name)
 			}
-			_, ok := healthy[r.Name]
-			unsettled = unsettled || !ok && r.Spec.NodeID != "" && r.Spec.FailedAt == ""
 		}
 		others := len(nodes)
 		if nodes[from] {
@@ -107,7 +103,7 @@ func nextStep(s State, v longhorn.Volume, from string) Result {
 			// A healthy replica first; leftovers that failed follow one by one.
 			slices.SortFunc(onSource, compareHealthyFirst(healthy))
 			return do(ActionDeleteReplica, onSource[0], "removing the source replica")
-		case nodes[from] && len(nodes) == replicasPerVolume && !unsettled:
+		case nodes[from] && len(nodes) == replicasPerVolume && !unsettled(replicas, healthy):
 			return do(ActionAbort, "", "the new replica is gone")
 		}
 		return wait("waiting for two healthy replicas on other nodes")
@@ -155,10 +151,19 @@ func healthyReplicas(volume string, replicas []longhorn.Replica, engines []longh
 	return healthy
 }
 
+// unsettled reports whether a replica is not known to be healthy, but may
+// become it.
+func unsettled(replicas []longhorn.Replica, healthy map[string]string) bool {
+	return slices.ContainsFunc(replicas, func(r longhorn.Replica) bool {
+		_, ok := healthy[r.Name]
+		return !ok && r.Spec.NodeID != "" && r.Spec.FailedAt == ""
+	})
+}
+
 // schedulingFailed reports whether Longhorn found no node for a new replica.
-func schedulingFailed(v longhorn.Volume, replicas []longhorn.Replica) bool {
-	unscheduled := slices.ContainsFunc(replicas, func(r longhorn.Replica) bool { return r.Spec.NodeID == "" })
-	return unscheduled && slices.ContainsFunc(v.Status.Conditions, func(c longhorn.Condition) bool {
+// It checks that before creating one, so there may be no replica to see.
+func schedulingFailed(v longhorn.Volume) bool {
+	return slices.ContainsFunc(v.Status.Conditions, func(c longhorn.Condition) bool {
 		return c.Type == longhorn.VolumeConditionTypeScheduled && c.Status == longhorn.ConditionStatusFalse &&
 			c.Reason == longhorn.VolumeConditionReasonReplicaSchedulingFailure
 	})
