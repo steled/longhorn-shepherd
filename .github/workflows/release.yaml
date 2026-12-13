@@ -28,6 +28,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          # a dispatched run is on main, which may be ahead of the tag
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       - name: Resolve version
@@ -149,40 +151,40 @@ jobs:
             echo "$TITLE" | grep -qE "^chore: update version references" && continue
 
             if echo "$TITLE" | grep -qE "^[a-z]+(\(.+\))?!:|BREAKING CHANGE"; then
-              BREAKING="${BREAKING}\n${LINE}"
+              BREAKING+="${LINE}"$'\n'
             elif echo "$TITLE" | grep -qE "^feat(\(.+\))?:"; then
-              FEATURES="${FEATURES}\n${LINE}"
+              FEATURES+="${LINE}"$'\n'
             elif echo "$TITLE" | grep -qE "^fix(\(.+\))?:|^perf(\(.+\))?:"; then
-              FIXES="${FIXES}\n${LINE}"
+              FIXES+="${LINE}"$'\n'
             else
-              CHORE="${CHORE}\n${LINE}"
+              CHORE+="${LINE}"$'\n'
             fi
-          done < <(git log "$RANGE" --first-parent --pretty=format:"%H")
+          done < <(git log "$RANGE" --first-parent --pretty=tformat:"%H")
 
           {
             echo "RELEASE_NOTES<<EOF"
             if [ -n "$BREAKING" ]; then
               echo "## ⚠️ Breaking Changes"
               echo ""
-              echo -e "$BREAKING"
+              printf '%s' "$BREAKING"
               echo ""
             fi
             if [ -n "$FEATURES" ]; then
               echo "## ✨ Features"
               echo ""
-              echo -e "$FEATURES"
+              printf '%s' "$FEATURES"
               echo ""
             fi
             if [ -n "$FIXES" ]; then
               echo "## 🐛 Bug Fixes"
               echo ""
-              echo -e "$FIXES"
+              printf '%s' "$FIXES"
               echo ""
             fi
             if [ -n "$CHORE" ]; then
               echo "## 🔧 Maintenance"
               echo ""
-              echo -e "$CHORE"
+              printf '%s' "$CHORE"
               echo ""
             fi
             echo "## 📦 Artifacts"
