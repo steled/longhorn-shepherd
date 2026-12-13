@@ -136,6 +136,11 @@ func (in *ReplicaBalancePolicySpec) DeepCopyInto(out *ReplicaBalancePolicySpec) 
 		*out = new(v1.Duration)
 		**out = **in
 	}
+	if in.MoveTimeout != nil {
+		in, out := &in.MoveTimeout, &out.MoveTimeout
+		*out = new(v1.Duration)
+		**out = **in
+	}
 	if in.Maintenance != nil {
 		in, out := &in.Maintenance, &out.Maintenance
 		*out = new(MaintenanceSpec)

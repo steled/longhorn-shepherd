@@ -35,6 +35,14 @@ type ReplicaBalancePolicySpec struct {
 	// +optional
 	MaxConcurrentMoves int32 `json:"maxConcurrentMoves,omitempty"`
 
+	// moveTimeout is how long after its start a move is given up if the new replica
+	// is still not healthy. 0s means no limit.
+	// +kubebuilder:default="4h"
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?(s|m|h))+$`
+	// +optional
+	MoveTimeout *metav1.Duration `json:"moveTimeout,omitempty"`
+
 	// maintenance makes Longhorn wait longer for the replicas of a cordoned node.
 	// Without it, Longhorn's timeouts are not touched.
 	// +optional

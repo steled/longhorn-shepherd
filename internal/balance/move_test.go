@@ -65,6 +65,19 @@ func unschedulable(s *State) {
 	}}
 }
 
+// running gives the move of a state a start time and a limit of one hour.
+func running(state func() State, since time.Duration, change ...func(*State)) func() State {
+	return func() State {
+		s := state()
+		s.MoveTimeout = time.Hour
+		s.Volumes[0].Annotations[AnnotationMoveStarted] = now.Add(-since).Format(time.RFC3339)
+		for _, c := range change {
+			c(&s)
+		}
+		return s
+	}
+}
+
 // Every snapshot is what a restarted operator finds, so this also covers a
 // restart at any point of a move.
 func TestMoveInProgress(t *testing.T) {
@@ -135,6 +148,31 @@ func TestMoveInProgress(t *testing.T) {
 			}),
 		},
 		{name: "source replica gone", state: with(scaledDown, func(s *State) { removeReplica(s, 0) }), want: ActionFinish},
+		{name: "not yet timed out", state: running(started, 59*time.Minute, func(s *State) { addReplica(s, n2) })},
+		{name: "timed out", state: running(started, time.Hour, func(s *State) { addReplica(s, n2) }), want: ActionScaleDown},
+		{name: "timed out without a new replica", state: running(started, time.Hour), want: ActionScaleDown},
+		{name: "timed out, but healthy", state: running(rebuilt, 2*time.Hour), want: ActionScaleDown},
+		{
+			name: "timed out, an old replica not healthy",
+			state: running(started, time.Hour, func(s *State) {
+				addReplica(s, n2)
+				s.Engines[0].Status.ReplicaModeMap[moved+"-r-"+n3] = longhorn.ReplicaModeERR
+			}),
+		},
+		{
+			name: "timed out and scaled down",
+			state: running(started, time.Hour, func(s *State) {
+				addReplica(s, n2)
+				s.Volumes[0].Spec.NumberOfReplicas = 2
+				s.Volumes[0].Status.Robustness = longhorn.VolumeRobustnessHealthy
+			}),
+			want: ActionDeleteReplica, replica: added,
+		},
+		{name: "timed out, unfinished replica gone", state: running(started, time.Hour, func(s *State) {
+			s.Volumes[0].Spec.NumberOfReplicas = 2
+			s.Volumes[0].Status.Robustness = longhorn.VolumeRobustnessHealthy
+		}), want: ActionAbort},
+		{name: "rebuilt after the timeout", state: running(scaledDown, 2*time.Hour), want: ActionDeleteReplica, replica: source},
 		{name: "new replica lost", state: with(scaledDown, func(s *State) { removeReplica(s, 2) }), want: ActionAbort},
 		{
 			name: "replica count changed by somebody else",

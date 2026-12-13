@@ -64,6 +64,7 @@ after an upgrade that changes it.
 | policy.maintenance.maxDuration | string | `"4h"` | How long after the cordon Longhorn's values are restored even if the node has not returned |
 | policy.maintenance.replenishmentWaitInterval | string | `"1h"` | How long Longhorn waits for a lost replica before it builds a new one, while a node is cordoned |
 | policy.maxSkew | int | `1` | Tolerated difference in replica count between nodes |
+| policy.moveTimeout | string | `"4h"` | How long after its start a move is given up if the new replica is still not healthy, `0s` for no limit |
 | policy.stabilizationWindow | string | `"30m"` | How long all nodes must have been Ready and schedulable, and how long the imbalance must have lasted |
 | replicaCount | int | `1` | Number of pod replicas; only the elected leader is active |
 | resources | object | `{"limits":{"cpu":"500m","memory":"128Mi"},"requests":{"cpu":"10m","memory":"64Mi"}}` | CPU/memory resource requests and limits |

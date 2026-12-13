@@ -30,6 +30,7 @@ func (r *ReplicaBalancePolicyReconciler) act(ctx context.Context, policy *shephe
 			}
 			// One patch: there is never a third replica without the mark.
 			v.Annotations[balance.AnnotationMoveFrom] = m.From
+			v.Annotations[balance.AnnotationMoveStarted] = state.Now.UTC().Format(time.RFC3339)
 			v.Spec.NumberOfReplicas++
 		})
 		if err != nil {
@@ -66,6 +67,7 @@ func (r *ReplicaBalancePolicyReconciler) step(ctx context.Context, policy *sheph
 	case balance.ActionFinish:
 		return r.patchVolume(ctx, policy, state, step.Volume, "MoveFinished", message, func(v *longhorn.Volume) {
 			delete(v.Annotations, balance.AnnotationMoveFrom)
+			delete(v.Annotations, balance.AnnotationMoveStarted)
 		})
 	case balance.ActionAbort:
 		// Wait a whole window before trying again.
@@ -73,6 +75,7 @@ func (r *ReplicaBalancePolicyReconciler) step(ctx context.Context, policy *sheph
 		r.putBack(step.Volume)
 		return r.patchVolume(ctx, policy, state, step.Volume, "MoveAborted", message, func(v *longhorn.Volume) {
 			delete(v.Annotations, balance.AnnotationMoveFrom)
+			delete(v.Annotations, balance.AnnotationMoveStarted)
 			if v.Spec.NumberOfReplicas == 3 {
 				v.Spec.NumberOfReplicas = 2
 			}

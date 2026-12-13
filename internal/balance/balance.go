@@ -17,6 +17,9 @@ import (
 // node. It tells such a volume apart from one somebody else set to 3 replicas.
 const AnnotationMoveFrom = "shepherd.steled.github.io/move-from"
 
+// AnnotationMoveStarted holds when the move of a marked volume started.
+const AnnotationMoveStarted = "shepherd.steled.github.io/move-started"
+
 // replicasPerVolume is the only replica count the operator moves.
 const replicasPerVolume = 2
 
@@ -49,6 +52,9 @@ type State struct {
 	Now                 time.Time
 	StabilizationWindow time.Duration
 	MaxSkew             int
+	// MoveTimeout is how long a move may take to get a healthy new replica.
+	// Zero means no limit.
+	MoveTimeout time.Duration
 	// UnbalancedSince is when the skew last started to exceed MaxSkew. Zero
 	// means now.
 	UnbalancedSince time.Time
