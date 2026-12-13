@@ -13,7 +13,7 @@ per volume, not across the cluster. longhorn-shepherd looks at the whole cluster
 ## Install
 
 ```bash
-helm install longhorn-shepherd oci://ghcr.io/steled/charts/longhorn-shepherd --version 0.4.1 \
+helm install longhorn-shepherd oci://ghcr.io/steled/charts/longhorn-shepherd --version 0.4.2 \
   --namespace longhorn-shepherd --create-namespace
 ```
 
