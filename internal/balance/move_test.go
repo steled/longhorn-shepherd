@@ -95,6 +95,7 @@ func TestMoveInProgress(t *testing.T) {
 		{name: "node fails during the rebuild", state: with(started, func(s *State) { addReplica(s, n2); nodeDown(s) })},
 		{name: "node fails after the rebuild", state: with(rebuilt, nodeDown)},
 		{name: "node fails before the delete", state: with(scaledDown, nodeDown)},
+		{name: "auto-balance enabled after the rebuild", state: with(rebuilt, func(s *State) { s.Settings[0].Value = "best-effort" })},
 		{name: "node cordoned", state: with(rebuilt, func(s *State) { s.KubeNodes[2].Spec.Unschedulable = true })},
 		{name: "rebuilt", state: rebuilt, want: ActionScaleDown},
 		{name: "rebuilt, engine not there yet", state: with(rebuilt, func(s *State) { s.Engines[0].Status.ReplicaModeMap[added] = longhorn.ReplicaModeWO })},

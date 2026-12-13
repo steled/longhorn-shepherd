@@ -44,7 +44,7 @@ type ReplicaBalancePolicyReconciler struct {
 
 // +kubebuilder:rbac:groups=shepherd.steled.github.io,resources=replicabalancepolicies,verbs=get;list;watch
 // +kubebuilder:rbac:groups=shepherd.steled.github.io,resources=replicabalancepolicies/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=nodes;volumes;replicas;engines,verbs=get;list;watch
+// +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=nodes;volumes;replicas;engines;settings,verbs=get;list;watch
 // +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=volumes,verbs=patch
 // +kubebuilder:rbac:groups=longhorn.io,namespace=longhorn,resources=replicas,verbs=delete
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
@@ -58,6 +58,7 @@ func CacheOptions(longhornNamespace string) cache.Options {
 		&longhorn.Volume{}:  inNamespace,
 		&longhorn.Replica{}: inNamespace,
 		&longhorn.Engine{}:  inNamespace,
+		&longhorn.Setting{}: inNamespace,
 	}}
 }
 
@@ -106,11 +107,12 @@ func (r *ReplicaBalancePolicyReconciler) observe(ctx context.Context, reader cli
 		volumes   longhorn.VolumeList
 		replicas  longhorn.ReplicaList
 		engines   longhorn.EngineList
+		settings  longhorn.SettingList
 	)
 	if err := reader.List(ctx, &kubeNodes); err != nil {
 		return balance.State{}, err
 	}
-	for _, list := range []client.ObjectList{&nodes, &volumes, &replicas, &engines} {
+	for _, list := range []client.ObjectList{&nodes, &volumes, &replicas, &engines, &settings} {
 		if err := reader.List(ctx, list, client.InNamespace(r.LonghornNamespace)); err != nil {
 			return balance.State{}, err
 		}
@@ -131,6 +133,7 @@ func (r *ReplicaBalancePolicyReconciler) observe(ctx context.Context, reader cli
 		Volumes:             volumes.Items,
 		Replicas:            replicas.Items,
 		Engines:             engines.Items,
+		Settings:            settings.Items,
 	}, nil
 }
 
@@ -189,6 +192,7 @@ func (r *ReplicaBalancePolicyReconciler) SetupWithManager(mgr ctrl.Manager) erro
 		Watches(&longhorn.Volume{}, toPolicy).
 		Watches(&longhorn.Replica{}, toPolicy).
 		Watches(&longhorn.Engine{}, toPolicy).
+		Watches(&longhorn.Setting{}, toPolicy).
 		Named("replicabalancepolicy").
 		Complete(r)
 }

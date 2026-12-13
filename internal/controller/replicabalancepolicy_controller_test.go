@@ -107,6 +107,22 @@ longhorn_shepherd_replica_skew 2
 			g.Expect(status.Conditions).To(ContainElement(HaveField("Reason", "VolumeNotHealthy")))
 		}).Should(Succeed())
 
+		By("refusing to move with auto-balance enabled")
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: firstVolume}, &volume)).To(Succeed())
+		volume.Status.Robustness = longhorn.VolumeRobustnessHealthy
+		Expect(k8sClient.Status().Update(ctx, &volume)).To(Succeed())
+		setSetting := func(value string) {
+			var setting longhorn.Setting
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: "replica-auto-balance"}, &setting)).To(Succeed())
+			setting.Value = value
+			Expect(k8sClient.Update(ctx, &setting)).To(Succeed())
+		}
+		DeferCleanup(setSetting, "disabled")
+		setSetting("best-effort")
+		Eventually(func(g Gomega) {
+			g.Expect(get(g).Conditions).To(ContainElement(HaveField("Reason", "UnsafeLonghornSetting")))
+		}).Should(Succeed())
+
 		var replica longhorn.Replica
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: "vol-a-node-1"}, &replica)).To(Succeed())
 		var node longhorn.Node
