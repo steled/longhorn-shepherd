@@ -128,6 +128,45 @@ longhorn_shepherd_replica_skew 2
 		}
 	})
 
+	It("tries another volume after a move was aborted", func() {
+		DeferCleanup(deleteAll)
+		const full, other, empty = "node-1", "node-3", "node-2"
+		for _, node := range []string{full, other, empty} {
+			createNode(node)
+		}
+		createVolume(firstVolume, full, other)
+		createVolume("vol-b", full, other)
+		volume := func(g Gomega, name string) longhorn.Volume {
+			var v longhorn.Volume
+			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: name}, &v)).To(Succeed())
+			return v
+		}
+
+		startManager()
+		newPolicy(false)
+		Eventually(func(g Gomega) {
+			g.Expect(volume(g, firstVolume).Annotations).To(HaveKey(balance.AnnotationMoveFrom))
+		}).Should(Succeed())
+
+		By("finding no node for the third replica")
+		v := volume(Default, firstVolume)
+		v.Status.Robustness = longhorn.VolumeRobustnessDegraded
+		v.Status.Conditions = []longhorn.Condition{{
+			Type: longhorn.VolumeConditionTypeScheduled, Status: longhorn.ConditionStatusFalse,
+			Reason: longhorn.VolumeConditionReasonReplicaSchedulingFailure,
+		}}
+		Expect(k8sClient.Status().Update(ctx, &v)).To(Succeed())
+		Eventually(func(g Gomega) {
+			g.Expect(volume(g, firstVolume).Annotations).NotTo(HaveKey(balance.AnnotationMoveFrom))
+		}).Should(Succeed())
+		setRobustness(firstVolume, longhorn.VolumeRobustnessHealthy)
+
+		Eventually(func(g Gomega) {
+			g.Expect(volume(g, "vol-b").Annotations).To(HaveKey(balance.AnnotationMoveFrom))
+		}).Should(Succeed())
+		Expect(volume(Default, firstVolume).Annotations).NotTo(HaveKey(balance.AnnotationMoveFrom))
+	})
+
 	// envtest runs no Longhorn, so the test does what Longhorn would do.
 	It("moves a replica, also across a restart", func() {
 		DeferCleanup(deleteAll)

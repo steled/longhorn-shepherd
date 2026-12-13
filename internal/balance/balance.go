@@ -50,6 +50,9 @@ type State struct {
 	// UnbalancedSince is when the skew last started to exceed MaxSkew. Zero
 	// means now.
 	UnbalancedSince time.Time
+	// Aborted is when a move of a volume last failed. Such volumes are tried
+	// after all others, so that one that cannot be moved does not stop the rest.
+	Aborted map[string]time.Time
 
 	KubeNodes []corev1.Node
 	Nodes     []longhorn.Node
@@ -229,6 +232,9 @@ func nextMove(s State, volumes []longhorn.Volume, active map[string]bool, placed
 		return because(ReasonTargetDiskNotSchedulable, "skew is %d, but no least loaded node has a schedulable disk", highest-lowest)
 	}
 
+	// Every most and least loaded pair is as good as any other, so the volume
+	// decides: the first one whose move failed longest ago, if ever.
+	var best *Move
 	for _, from := range byLoad {
 		if from.Replicas != highest {
 			continue
@@ -239,22 +245,36 @@ func nextMove(s State, volumes []longhorn.Volume, active map[string]bool, placed
 			}
 			for _, v := range volumes {
 				if active[v.Name] && movable(v) &&
-					placed[v.Name][from.Node] && !placed[v.Name][to.Node] {
-					res := because(ReasonMovePlanned, "move a replica of volume %s from %s to %s", v.Name, from.Node, to.Node)
-					res.Move = &Move{Volume: v.Name, From: from.Node, To: to.Node}
-					return res
+					placed[v.Name][from.Node] && !placed[v.Name][to.Node] &&
+					(best == nil || s.Aborted[v.Name].Before(s.Aborted[best.Volume])) {
+					best = &Move{Volume: v.Name, From: from.Node, To: to.Node}
 				}
 			}
 		}
+	}
+	if best != nil {
+		res := because(ReasonMovePlanned, "move a replica of volume %s from %s to %s", best.Volume, best.From, best.To)
+		res.Move = best
+		return res
 	}
 	return because(ReasonNoCandidate, "skew is %d, but no volume can be moved", highest-lowest)
 }
 
 // movable reports whether the operator can move a replica of the volume. With
-// data locality Longhorn would move a replica back on its own.
+// data locality or auto-balance, Longhorn moves or deletes replicas on its own.
+// With replica soft anti-affinity it may build the third replica next to
+// another, and during an engine upgrade the replicas have to stay as they are.
+// Where a volume leaves a setting to Longhorn's global one, that is not checked.
 func movable(v longhorn.Volume) bool {
+	switch v.Spec.ReplicaAutoBalance {
+	case "", longhorn.ReplicaAutoBalanceIgnored, longhorn.ReplicaAutoBalanceDisabled:
+	default:
+		return false
+	}
 	return v.Spec.NumberOfReplicas == replicasPerVolume && v.Spec.MigrationNodeID == "" &&
-		(v.Spec.DataLocality == "" || v.Spec.DataLocality == longhorn.DataLocalityDisabled)
+		(v.Spec.DataLocality == "" || v.Spec.DataLocality == longhorn.DataLocalityDisabled) &&
+		v.Spec.ReplicaSoftAntiAffinity != longhorn.ReplicaSoftAntiAffinityEnabled &&
+		v.Spec.Image == v.Status.CurrentImage
 }
 
 // nodesStableSince returns the time since which all nodes have been ready and

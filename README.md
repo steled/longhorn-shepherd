@@ -68,9 +68,13 @@ Each step follows from the objects, so a restarted operator continues where it w
 the annotation that have three replicas are left alone.
 
 - While a node is not Ready or not schedulable, or the volume is detached, the move waits.
-- The move is aborted, and the volume has two replicas again, if Longhorn finds no place for the
-  third replica, that replica is lost, or somebody else changes the replica count. The next attempt
-  is made after `stabilizationWindow`.
+- The move is aborted if Longhorn finds no place for the third replica, or if the new replica is
+  lost after the volume is back at two replicas. The volume then has two replicas again, and the next
+  attempt is made after `stabilizationWindow`.
+- If building the third replica fails again and again, Longhorn keeps retrying and the move does not
+  end; the `LonghornReplicaMoveStuck` alert reports it.
+- If somebody else changes the replica count to anything but 2 or 3, the move is aborted and their
+  count stays. A change to 2 lets the move continue.
 - `status.plannedMove` is empty while a move runs; the condition's message says what it is doing.
 - Setting `dryRun: true` pauses a running move. The volume may keep three replicas until it is set to
   `false` again. If a GitOps tool manages the policy, change the value there.
@@ -98,8 +102,9 @@ With the VictoriaMetrics operator, `metrics.vmServiceScrape.enabled` creates the
 
 - Developed against Longhorn v1.13.0.
 - Moving requires Longhorn's `replica-auto-balance` to be `disabled` and
-  `replica-soft-anti-affinity` to be `false`; the operator does not check these settings.
-- Volumes with data locality are not moved.
+  `replica-soft-anti-affinity` to be `false`; the operator does not check these global settings.
+- Not moved are volumes with data locality, volumes that enable auto-balance or replica soft
+  anti-affinity themselves, and volumes in an engine upgrade.
 - Longhorn's `disable-scheduling-on-cordoned-node` has to be `true` (the default). Kubernetes does
   not record when a node was uncordoned, so the stabilization window relies on Longhorn's node
   condition.
@@ -108,8 +113,9 @@ With the VictoriaMetrics operator, `metrics.vmServiceScrape.enabled` creates the
 - Only the target of a move needs a disk that Longhorn reports as schedulable, so that replicas can
   be moved away from a full node.
 - The size of a volume is not compared with the free space on the target, and node and disk selectors
-  are not taken into account. If Longhorn then cannot place the replica, the move is aborted and
-  tried again after `stabilizationWindow`, possibly with the same volume.
+  are not taken into account. If Longhorn then cannot place the replica, the move is aborted. After
+  `stabilizationWindow` another volume is tried first; the operator keeps this in memory, so after a
+  restart it may pick the same one again.
 
 ## Development
 

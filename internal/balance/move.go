@@ -131,7 +131,8 @@ func compareHealthyFirst(healthy map[string]string) func(a, b string) int {
 }
 
 // healthyReplicas returns the node of every replica that holds current data:
-// running, rebuilt and read/write in the volume's engine.
+// running, rebuilt and read/write in the volume's engine. A replica that is to be
+// evicted does not count: Longhorn deletes it on its own.
 func healthyReplicas(volume string, replicas []longhorn.Replica, engines []longhorn.Engine) map[string]string {
 	var modes []map[string]longhorn.ReplicaMode
 	for _, e := range engines {
@@ -145,7 +146,7 @@ func healthyReplicas(volume string, replicas []longhorn.Replica, engines []longh
 		return healthy
 	}
 	for _, r := range replicas {
-		if r.DeletionTimestamp == nil && r.Spec.NodeID != "" && r.Spec.HealthyAt != "" && r.Spec.FailedAt == "" &&
+		if r.DeletionTimestamp == nil && !r.Spec.EvictionRequested && r.Spec.NodeID != "" && r.Spec.HealthyAt != "" && r.Spec.FailedAt == "" &&
 			r.Status.CurrentState == longhorn.InstanceStateRunning && modes[0][r.Name] == longhorn.ReplicaModeRW {
 			healthy[r.Name] = r.Spec.NodeID
 		}

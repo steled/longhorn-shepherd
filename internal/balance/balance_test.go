@@ -374,6 +374,11 @@ func TestVolumesThatAreNotMoved(t *testing.T) {
 	for name, change := range map[string]func(*longhorn.Volume){
 		"data locality": func(v *longhorn.Volume) { v.Spec.DataLocality = longhorn.DataLocalityBestEffort },
 		"migrating":     func(v *longhorn.Volume) { v.Spec.MigrationNodeID = n2 },
+		"auto-balance":  func(v *longhorn.Volume) { v.Spec.ReplicaAutoBalance = longhorn.ReplicaAutoBalanceLeastEffort },
+		"soft anti-affinity": func(v *longhorn.Volume) {
+			v.Spec.ReplicaSoftAntiAffinity = longhorn.ReplicaSoftAntiAffinityEnabled
+		},
+		"engine upgrade": func(v *longhorn.Volume) { v.Spec.Image = "new-engine" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := oneNodeEmpty()
@@ -382,6 +387,24 @@ func TestVolumesThatAreNotMoved(t *testing.T) {
 				t.Errorf("got %+v", got)
 			}
 		})
+	}
+}
+
+func TestAbortedVolumesAreTriedLast(t *testing.T) {
+	s := oneNodeEmpty()
+	first := s.Volumes[0].Name
+	s.Aborted = map[string]time.Time{first: now}
+	if got := Plan(s); got.Move == nil || got.Move.Volume != secondVolume {
+		t.Errorf("got %+v", got)
+	}
+
+	// All of them failed: the longest ago comes first.
+	for _, v := range s.Volumes {
+		s.Aborted[v.Name] = now
+	}
+	s.Aborted[secondVolume] = now.Add(-time.Hour)
+	if got := Plan(s); got.Move == nil || got.Move.Volume != secondVolume {
+		t.Errorf("got %+v", got)
 	}
 }
 

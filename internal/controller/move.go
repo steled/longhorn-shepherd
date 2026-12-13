@@ -24,7 +24,7 @@ func (r *ReplicaBalancePolicyReconciler) act(ctx context.Context, policy *shephe
 	switch {
 	case plan.Move != nil && fresh.Move != nil && *plan.Move == *fresh.Move:
 		m := *plan.Move
-		return r.patchVolume(ctx, policy, state, m.Volume, "MoveStarted", fresh.Message, func(v *longhorn.Volume) {
+		err := r.patchVolume(ctx, policy, state, m.Volume, "MoveStarted", fresh.Message, func(v *longhorn.Volume) {
 			if v.Annotations == nil {
 				v.Annotations = map[string]string{}
 			}
@@ -32,6 +32,11 @@ func (r *ReplicaBalancePolicyReconciler) act(ctx context.Context, policy *shephe
 			v.Annotations[balance.AnnotationMoveFrom] = m.From
 			v.Spec.NumberOfReplicas++
 		})
+		if err != nil {
+			// Longhorn's webhook rejects some volumes.
+			r.putBack(m.Volume)
+		}
+		return err
 	case plan.Step != nil && fresh.Step != nil && *plan.Step == *fresh.Step:
 		return r.step(ctx, policy, state, *fresh.Step, fresh.Message)
 	}
@@ -65,6 +70,7 @@ func (r *ReplicaBalancePolicyReconciler) step(ctx context.Context, policy *sheph
 	case balance.ActionAbort:
 		// Wait a whole window before trying again.
 		r.unbalancedSince = time.Now()
+		r.putBack(step.Volume)
 		return r.patchVolume(ctx, policy, state, step.Volume, "MoveAborted", message, func(v *longhorn.Volume) {
 			delete(v.Annotations, balance.AnnotationMoveFrom)
 			if v.Spec.NumberOfReplicas == 3 {
@@ -73,6 +79,14 @@ func (r *ReplicaBalancePolicyReconciler) step(ctx context.Context, policy *sheph
 		})
 	}
 	return nil
+}
+
+// putBack makes the volume the last one to be moved again.
+func (r *ReplicaBalancePolicyReconciler) putBack(volume string) {
+	if r.aborted == nil {
+		r.aborted = map[string]time.Time{}
+	}
+	r.aborted[volume] = time.Now()
 }
 
 // patchVolume changes a volume, unless it was changed since it was read. It only

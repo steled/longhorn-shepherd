@@ -116,6 +116,10 @@ func TestMoveInProgress(t *testing.T) {
 		},
 		{name: "scaled down", state: scaledDown, want: ActionDeleteReplica, replica: source},
 		{
+			name:  "scaled down, another replica being evicted",
+			state: with(scaledDown, func(s *State) { s.Replicas[1].Spec.EvictionRequested = true }),
+		},
+		{
 			name:  "scaled down, but degraded",
 			state: with(scaledDown, func(s *State) { s.Volumes[0].Status.Robustness = longhorn.VolumeRobustnessDegraded }),
 		},
