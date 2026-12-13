@@ -2,7 +2,9 @@ package balance
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
+	"time"
 
 	longhorn "github.com/longhorn/longhorn-manager/k8s/pkg/apis/longhorn/v1beta2"
 )
@@ -36,86 +38,135 @@ type Step struct {
 // away from a node. The state is read from the objects only, so it is the same
 // after a restart. Nothing is returned while waiting.
 func nextStep(s State, v longhorn.Volume, from string) Result {
-	wait := func(format string, args ...any) Result {
-		res := because(ReasonMoveInProgress, "moving volume %s away from node %s: "+format,
-			append([]any{v.Name, from}, args...)...)
-		res.Moving = v.Name
-		return res
-	}
-	do := func(action Action, replica, what string) Result {
-		res := wait("%s", what)
-		res.Step = &Step{Action: action, Volume: v.Name, From: from, Replica: replica}
-		return res
+	m := move{volume: v, from: from}
+	if at, err := time.Parse(time.RFC3339, v.Annotations[AnnotationMoveStarted]); err == nil && s.MoveTimeout > 0 {
+		m.limit = s.MoveTimeout
+		m.left = at.Add(s.MoveTimeout).Sub(s.Now)
 	}
 
 	if _, problem := nodesStableSince(s.KubeNodes, s.Nodes); problem != "" {
-		return wait("waiting, %s", problem)
+		return m.wait("waiting, %s", problem)
 	}
 	if problem := unsafeSetting(s.Settings); problem != "" {
-		return wait("waiting, %s", problem)
+		return m.wait("waiting, %s", problem)
 	}
 	if v.Status.State != longhorn.VolumeStateAttached {
-		return wait("waiting, the volume is %s", v.Status.State)
+		return m.wait("waiting, the volume is %s", v.Status.State)
 	}
 
-	var replicas []longhorn.Replica
 	for _, r := range s.Replicas {
 		if r.Spec.VolumeName == v.Name {
-			replicas = append(replicas, r)
+			m.replicas = append(m.replicas, r)
 		}
 	}
-	healthy := healthyReplicas(v.Name, replicas, s.Engines)
-	nodes := map[string]bool{}
-	for _, node := range healthy {
-		nodes[node] = true
+	m.healthy = healthyReplicas(v.Name, m.replicas, s.Engines)
+	m.nodes = map[string]bool{}
+	for _, node := range m.healthy {
+		m.nodes[node] = true
 	}
-	isHealthy := v.Status.Robustness == longhorn.VolumeRobustnessHealthy
 
 	switch v.Spec.NumberOfReplicas {
 	case replicasWhileMoving:
-		if schedulingFailed(v) && !unsettled(replicas, healthy) && len(nodes) >= replicasPerVolume {
-			return do(ActionAbort, "", "no node can take the new replica")
-		}
-		if isHealthy && len(nodes) >= replicasWhileMoving {
-			return do(ActionScaleDown, "", "the new replica is healthy")
-		}
-		return wait("waiting for the new replica")
-
+		return m.building()
 	case replicasPerVolume:
-		if !isHealthy {
-			return wait("waiting for the volume to be healthy")
-		}
-		var onSource []string
-		for _, r := range replicas {
-			// Longhorn's finalizer keeps a deleted replica around for a while.
-			if r.Spec.NodeID == from && r.DeletionTimestamp != nil {
-				return wait("waiting for the source replica to be removed")
-			}
-			if r.Spec.NodeID == from {
-				onSource = append(onSource, r.Name)
-			}
-		}
-		others := len(nodes)
-		if nodes[from] {
-			others--
-		}
-		switch {
-		case len(onSource) == 0:
-			if others >= replicasPerVolume {
-				return do(ActionFinish, "", "the source replica is gone")
-			}
-		case others >= replicasPerVolume:
-			// A healthy replica first; leftovers that failed follow one by one.
-			slices.SortFunc(onSource, compareHealthyFirst(healthy))
-			return do(ActionDeleteReplica, onSource[0], "removing the source replica")
-		case nodes[from] && len(nodes) == replicasPerVolume && !unsettled(replicas, healthy):
-			return do(ActionAbort, "", "the new replica is gone")
-		}
-		return wait("waiting for two healthy replicas on other nodes")
-
+		return m.removing()
 	default:
-		return do(ActionAbort, "", "the replica count was changed by somebody else")
+		return m.do(ActionAbort, "", "the replica count was changed by somebody else")
 	}
+}
+
+// move is a move in progress and what is known about its volume.
+type move struct {
+	volume   longhorn.Volume
+	from     string
+	replicas []longhorn.Replica
+	// healthy maps the healthy replicas to their nodes, nodes holds those.
+	healthy map[string]string
+	nodes   map[string]bool
+	// limit is zero for a move without one; left is the time until it is up.
+	limit, left time.Duration
+}
+
+func (m move) timedOut() bool {
+	return m.limit > 0 && m.left <= 0
+}
+
+func (m move) wait(format string, args ...any) Result {
+	res := because(ReasonMoveInProgress, "moving volume %s away from node %s: "+format,
+		append([]any{m.volume.Name, m.from}, args...)...)
+	res.Moving = m.volume.Name
+	res.RequeueAfter = max(m.left, 0)
+	return res
+}
+
+func (m move) do(action Action, replica, what string) Result {
+	res := m.wait("%s", what)
+	res.Step = &Step{Action: action, Volume: m.volume.Name, From: m.from, Replica: replica}
+	return res
+}
+
+// building is the next step while the volume wants a third replica.
+func (m move) building() Result {
+	isHealthy := m.volume.Status.Robustness == longhorn.VolumeRobustnessHealthy
+	if schedulingFailed(m.volume) && !unsettled(m.replicas, m.healthy) && len(m.nodes) >= replicasPerVolume {
+		return m.do(ActionAbort, "", "no node can take the new replica")
+	}
+	if isHealthy && len(m.nodes) >= replicasWhileMoving {
+		return m.do(ActionScaleDown, "", "the new replica is healthy")
+	}
+	// Back to two replicas first, or Longhorn would replace the one removed.
+	if m.timedOut() && len(m.nodes) >= replicasPerVolume {
+		return m.do(ActionScaleDown, "", fmt.Sprintf("the new replica is not healthy after %s, giving up", m.limit))
+	}
+	return m.wait("waiting for the new replica")
+}
+
+// removing is the next step once the volume wants two replicas again.
+func (m move) removing() Result {
+	if m.volume.Status.Robustness != longhorn.VolumeRobustnessHealthy {
+		return m.wait("waiting for the volume to be healthy")
+	}
+	var onSource []string
+	for _, r := range m.replicas {
+		// Longhorn's finalizer keeps a deleted replica around for a while.
+		if r.Spec.NodeID == m.from && r.DeletionTimestamp != nil {
+			return m.wait("waiting for the source replica to be removed")
+		}
+		if r.Spec.NodeID == m.from {
+			onSource = append(onSource, r.Name)
+		}
+	}
+	others := len(m.nodes)
+	if m.nodes[m.from] {
+		others--
+	}
+	// Only the source and one other replica are healthy.
+	newMissing := m.nodes[m.from] && len(m.nodes) == replicasPerVolume
+
+	switch {
+	case len(onSource) == 0:
+		if others >= replicasPerVolume {
+			return m.do(ActionFinish, "", "the source replica is gone")
+		}
+	case others >= replicasPerVolume:
+		// A healthy replica first; leftovers that failed follow one by one.
+		slices.SortFunc(onSource, compareHealthyFirst(m.healthy))
+		return m.do(ActionDeleteReplica, onSource[0], "removing the source replica")
+	case newMissing && !unsettled(m.replicas, m.healthy):
+		if m.timedOut() {
+			return m.do(ActionAbort, "", fmt.Sprintf("the new replica was not healthy within %s", m.limit))
+		}
+		return m.do(ActionAbort, "", "the new replica is gone")
+	case newMissing && m.timedOut():
+		// Both old replicas are healthy, so the unfinished one holds nothing
+		// that is needed.
+		for _, r := range m.replicas {
+			if _, ok := m.healthy[r.Name]; !ok && r.DeletionTimestamp == nil && r.Spec.NodeID != "" && r.Spec.FailedAt == "" {
+				return m.do(ActionDeleteReplica, r.Name, "removing the unfinished replica")
+			}
+		}
+	}
+	return m.wait("waiting for two healthy replicas on other nodes")
 }
 
 func compareHealthyFirst(healthy map[string]string) func(a, b string) int {

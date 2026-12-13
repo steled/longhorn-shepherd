@@ -33,6 +33,7 @@ spec:
   stabilizationWindow: 30m  # nodes Ready and schedulable, and the imbalance present, for this long
   maxSkew: 1                # tolerated difference in replica count between nodes
   maxConcurrentMoves: 1     # only 1 is supported so far
+  moveTimeout: 4h           # give a move up if the new replica is still not healthy, 0s: never
   maintenance:              # optional, see "Maintenance mode"
     replenishmentWaitInterval: 1h
     maxDuration: 4h
@@ -63,10 +64,11 @@ in memory: after a restart it waits again.
 With `dryRun: false` the operator moves one volume at a time:
 
 1. It sets `numberOfReplicas` to 3 and marks the volume with the annotation
-   `shepherd.steled.github.io/move-from`, in one write. Longhorn builds the third replica.
+   `shepherd.steled.github.io/move-from` and the start time (`.../move-started`), in one write.
+   Longhorn builds the third replica.
 2. Once all three replicas are healthy, it sets `numberOfReplicas` back to 2.
 3. It deletes the replica on the source node, only if two healthy replicas remain on other nodes.
-4. It removes the annotation.
+4. It removes the annotations.
 
 Each step follows from the objects, so a restarted operator continues where it was. Volumes without
 the annotation that have three replicas are left alone.
@@ -75,8 +77,14 @@ the annotation that have three replicas are left alone.
 - The move is aborted if Longhorn finds no place for the third replica, or if the new replica is
   lost after the volume is back at two replicas. The volume then has two replicas again, and the next
   attempt is made after `stabilizationWindow`.
-- If building the third replica fails again and again, Longhorn keeps retrying and the move does not
-  end; the `LonghornReplicaMoveStuck` alert reports it.
+- If the new replica is not healthy `moveTimeout` after the start (default 4h), for example because
+  building it fails again and again, the operator gives up: it sets the volume back to two replicas,
+  removes the unfinished replica if Longhorn has not, and aborts the move. It only removes a replica
+  while both old ones are healthy. Set the timeout well above the time your largest volume needs to
+  rebuild. It also counts the time a move waits, for example during a node outage or with
+  `dryRun: true`. A move started by a version without `moveTimeout` has no limit. If the target node
+  is the cause, later moves to it time out the same way; `LonghornReplicaMoveStuck` fires for each
+  one that runs longer than `metrics.vmRule.moveFor`.
 - If somebody else changes the replica count to anything but 2 or 3, the move is aborted and their
   count stays. A change to 2 lets the move continue.
 - `status.plannedMove` is empty while a move runs; the condition's message says what it is doing.
@@ -113,8 +121,8 @@ Limitations:
   while that node returns. The operator raises it right after. If Longhorn looks at a volume in
   between, it builds a new replica as without the maintenance mode. No data is lost by that.
 - `dryRun: true` during a maintenance leaves the raised values, also past `maxDuration`.
-- `helm upgrade` does not update CRDs. With an old CRD, `spec.maintenance` is silently dropped, so
-  apply the chart's CRD first. Argo CD updates it.
+- `helm upgrade` does not update CRDs. With an old CRD, `spec.maintenance` and `spec.moveTimeout`
+  are dropped, so apply the chart's CRD first. Argo CD updates it.
 - Deleting the policy during a maintenance leaves the raised values. Remove `spec.maintenance` instead
   and wait for the old values.
 

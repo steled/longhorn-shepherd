@@ -232,6 +232,50 @@ longhorn_shepherd_replica_skew 2
 		Expect(volume(Default, firstVolume).Annotations).NotTo(HaveKey(balance.AnnotationMoveFrom))
 	})
 
+	It("gives a move up after moveTimeout", func() {
+		DeferCleanup(deleteAll)
+		const full, other, empty = "node-1", "node-3", "node-2"
+		for _, node := range []string{full, other, empty} {
+			createNode(node)
+		}
+		createVolume(firstVolume, full, other)
+		createVolume("vol-b", full, other)
+		volume := func(g Gomega, name string) longhorn.Volume {
+			var v longhorn.Volume
+			g.Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: longhornNamespace, Name: name}, &v)).To(Succeed())
+			return v
+		}
+
+		startManager()
+		newPolicy(false, func(p *shepherdv1alpha1.ReplicaBalancePolicy) {
+			p.Spec.MoveTimeout = &metav1.Duration{Duration: 3 * time.Second}
+		})
+		Eventually(func(g Gomega) {
+			g.Expect(volume(g, firstVolume).Annotations).To(HaveKey(balance.AnnotationMoveStarted))
+		}).Should(Succeed())
+
+		By("building a replica that never gets healthy")
+		unfinished := &longhorn.Replica{ObjectMeta: metav1.ObjectMeta{Name: "unfinished", Namespace: longhornNamespace}}
+		unfinished.Spec.VolumeName = firstVolume
+		unfinished.Spec.DataEngine = longhorn.DataEngineTypeV1
+		unfinished.Spec.NodeID = empty
+		Expect(k8sClient.Create(ctx, unfinished)).To(Succeed())
+
+		Eventually(func(g Gomega) {
+			err := k8sClient.Get(ctx, client.ObjectKeyFromObject(unfinished), &longhorn.Replica{})
+			g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			v := volume(g, firstVolume)
+			g.Expect(v.Spec.NumberOfReplicas).To(Equal(2))
+			g.Expect(v.Annotations).NotTo(HaveKey(balance.AnnotationMoveFrom))
+			g.Expect(v.Annotations).NotTo(HaveKey(balance.AnnotationMoveStarted))
+			g.Expect(volume(g, "vol-b").Annotations).To(HaveKey(balance.AnnotationMoveFrom))
+		}, "10s").Should(Succeed())
+		for _, node := range []string{full, other} {
+			key := client.ObjectKey{Namespace: longhornNamespace, Name: firstVolume + "-" + node}
+			Expect(k8sClient.Get(ctx, key, &longhorn.Replica{})).To(Succeed())
+		}
+	})
+
 	// envtest runs no Longhorn, so the test does what Longhorn would do.
 	It("moves a replica, also across a restart", func() {
 		DeferCleanup(deleteAll)
@@ -304,12 +348,15 @@ longhorn_shepherd_replica_skew 2
 	})
 })
 
-func newPolicy(dryRun bool) *shepherdv1alpha1.ReplicaBalancePolicy {
+func newPolicy(dryRun bool, change ...func(*shepherdv1alpha1.ReplicaBalancePolicy)) *shepherdv1alpha1.ReplicaBalancePolicy {
 	policy := &shepherdv1alpha1.ReplicaBalancePolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: policyName},
 		Spec: shepherdv1alpha1.ReplicaBalancePolicySpec{
 			DryRun: &dryRun, StabilizationWindow: &metav1.Duration{},
 		},
+	}
+	for _, c := range change {
+		c(policy)
 	}
 	Expect(k8sClient.Create(ctx, policy)).To(Succeed())
 	return policy

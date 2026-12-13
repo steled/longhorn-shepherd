@@ -11,6 +11,8 @@ policy:
   stabilizationWindow: 30m
   # -- Tolerated difference in replica count between nodes
   maxSkew: 1
+  # -- How long after its start a move is given up if the new replica is still not healthy, `0s` for no limit
+  moveTimeout: 4h
   maintenance:
     # -- Let Longhorn wait longer while a node is cordoned (writes only with `dryRun: false`)
     enabled: false

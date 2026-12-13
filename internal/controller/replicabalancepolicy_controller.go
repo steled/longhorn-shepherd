@@ -143,6 +143,10 @@ func (r *ReplicaBalancePolicyReconciler) observe(ctx context.Context, reader cli
 	if policy.Spec.StabilizationWindow != nil {
 		window = policy.Spec.StabilizationWindow.Duration
 	}
+	var moveTimeout time.Duration
+	if policy.Spec.MoveTimeout != nil {
+		moveTimeout = policy.Spec.MoveTimeout.Duration
+	}
 	var maintenance *balance.Maintenance
 	if m := policy.Spec.Maintenance; m != nil {
 		maintenance = &balance.Maintenance{}
@@ -158,6 +162,7 @@ func (r *ReplicaBalancePolicyReconciler) observe(ctx context.Context, reader cli
 		Now:                 time.Now(),
 		StabilizationWindow: window,
 		MaxSkew:             int(policy.Spec.MaxSkew),
+		MoveTimeout:         moveTimeout,
 		UnbalancedSince:     r.unbalancedSince,
 		Aborted:             r.aborted,
 		KubeNodes:           kubeNodes.Items,

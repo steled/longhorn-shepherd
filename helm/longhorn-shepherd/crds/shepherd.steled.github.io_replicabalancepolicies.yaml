@@ -97,6 +97,13 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              moveTimeout:
+                default: 4h
+                description: |-
+                  moveTimeout is how long after its start a move is given up if the new replica
+                  is still not healthy. 0s means no limit.
+                pattern: ^([0-9]+(\.[0-9]+)?(s|m|h))+$
+                type: string
               stabilizationWindow:
                 default: 30m
                 description: |-

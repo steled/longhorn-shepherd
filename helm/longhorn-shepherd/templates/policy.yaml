@@ -12,6 +12,7 @@ spec:
   dryRun: {{ .Values.policy.dryRun }}
   stabilizationWindow: {{ .Values.policy.stabilizationWindow | quote }}
   maxSkew: {{ .Values.policy.maxSkew }}
+  moveTimeout: {{ .Values.policy.moveTimeout | quote }}
   {{- with .Values.policy.maintenance }}
   {{- if .enabled }}
   maintenance:
