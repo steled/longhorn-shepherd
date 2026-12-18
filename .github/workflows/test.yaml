@@ -46,6 +46,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
+          cache: false
 
       # builds golangci-lint with the plugin from .custom-gcl.yml
       - name: Run golangci-lint
@@ -82,6 +83,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
+          cache: false
 
       - name: Run tests
         run: make test
