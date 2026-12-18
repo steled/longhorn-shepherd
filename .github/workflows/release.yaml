@@ -75,8 +75,6 @@ jobs:
             ghcr.io/${{ github.repository }}:latest
           build-args: |
             APP_VERSION=${{ steps.version.outputs.tag }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       # ── Helm Chart ───────────────────────────────────────────────────────────
 
