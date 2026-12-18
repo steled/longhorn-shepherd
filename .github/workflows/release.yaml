@@ -102,7 +102,7 @@ jobs:
       # built from source, so the Go checksum database verifies it
       - name: Install helm-docs
         env:
-          HELM_DOCS_VERSION: "1.14.2"
+          HELM_DOCS_VERSION: "1.16.1"
         run: |
           go install "github.com/norwoodj/helm-docs/cmd/helm-docs@v${HELM_DOCS_VERSION}"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
