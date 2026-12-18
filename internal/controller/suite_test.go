@@ -14,7 +14,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -67,9 +66,9 @@ var _ = BeforeSuite(func() {
 	k8sClient, err = client.New(cfg, client.Options{Scheme: scheme.Scheme})
 	Expect(err).NotTo(HaveOccurred())
 
-	Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: longhornNamespace}})).To(Succeed())
+	Expect(k8sClient.Create(ctx, &corev1.Namespace{Name: longhornNamespace})).To(Succeed())
 	for name, value := range map[string]string{autoBalance: "disabled", "replica-soft-anti-affinity": "false"} {
-		setting := &longhorn.Setting{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: longhornNamespace}, Value: value}
+		setting := &longhorn.Setting{Name: name, Namespace: longhornNamespace, Value: value}
 		Expect(k8sClient.Create(ctx, setting)).To(Succeed())
 	}
 })

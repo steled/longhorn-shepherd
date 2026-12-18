@@ -35,15 +35,15 @@ const firstVolume = "vol-a"
 var _ = Describe("ReplicaBalancePolicy", func() {
 	It("rejects what this version does not support", func() {
 		for _, policy := range []*shepherdv1alpha1.ReplicaBalancePolicy{
-			{ObjectMeta: metav1.ObjectMeta{Name: "other"}},
-			{ObjectMeta: metav1.ObjectMeta{Name: policyName}, Spec: shepherdv1alpha1.ReplicaBalancePolicySpec{MaxConcurrentMoves: 2}},
+			{Name: "other"},
+			{Name: policyName, Spec: shepherdv1alpha1.ReplicaBalancePolicySpec{MaxConcurrentMoves: 2}},
 		} {
 			Expect(apierrors.IsInvalid(k8sClient.Create(ctx, policy))).To(BeTrue(), "%+v", policy)
 		}
 	})
 
 	It("defaults to a dry run with a 30 minute window", func() {
-		policy := &shepherdv1alpha1.ReplicaBalancePolicy{ObjectMeta: metav1.ObjectMeta{Name: policyName}}
+		policy := &shepherdv1alpha1.ReplicaBalancePolicy{Name: policyName}
 		Expect(k8sClient.Create(ctx, policy)).To(Succeed())
 		DeferCleanup(deleteAll)
 		Expect(*policy.Spec.DryRun).To(BeTrue())
@@ -151,8 +151,8 @@ longhorn_shepherd_replica_skew 2
 		createNode(second)
 		createVolume(firstVolume, first, second)
 		interval := &longhorn.Setting{
-			ObjectMeta: metav1.ObjectMeta{Name: balance.SettingReplenishmentWait, Namespace: longhornNamespace},
-			Value:      "420",
+			Name: balance.SettingReplenishmentWait, Namespace: longhornNamespace,
+			Value: "420",
 		}
 		Expect(k8sClient.Create(ctx, interval)).To(Succeed())
 		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, interval)).To(Succeed()) })
@@ -255,7 +255,7 @@ longhorn_shepherd_replica_skew 2
 		}).Should(Succeed())
 
 		By("building a replica that never gets healthy")
-		unfinished := &longhorn.Replica{ObjectMeta: metav1.ObjectMeta{Name: "unfinished", Namespace: longhornNamespace}}
+		unfinished := &longhorn.Replica{Name: "unfinished", Namespace: longhornNamespace}
 		unfinished.Spec.VolumeName = firstVolume
 		unfinished.Spec.DataEngine = longhorn.DataEngineTypeV1
 		unfinished.Spec.NodeID = empty
@@ -350,7 +350,7 @@ longhorn_shepherd_replica_skew 2
 
 func newPolicy(dryRun bool, change ...func(*shepherdv1alpha1.ReplicaBalancePolicy)) *shepherdv1alpha1.ReplicaBalancePolicy {
 	policy := &shepherdv1alpha1.ReplicaBalancePolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: policyName},
+		Name: policyName,
 		Spec: shepherdv1alpha1.ReplicaBalancePolicySpec{
 			DryRun: &dryRun, StabilizationWindow: &metav1.Duration{},
 		},
@@ -364,7 +364,7 @@ func newPolicy(dryRun bool, change ...func(*shepherdv1alpha1.ReplicaBalancePolic
 
 func deleteAll() {
 	Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &shepherdv1alpha1.ReplicaBalancePolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: policyName},
+		Name: policyName,
 	}))).To(Succeed())
 	for _, obj := range []client.Object{&longhorn.Node{}, &longhorn.Volume{}, &longhorn.Replica{}, &longhorn.Engine{}} {
 		Expect(k8sClient.DeleteAllOf(ctx, obj, client.InNamespace(longhornNamespace))).To(Succeed())
@@ -392,7 +392,7 @@ func setRobustness(name string, robustness longhorn.VolumeRobustness) {
 
 // createReplica creates a healthy replica and adds it to the volume's engine.
 func createReplica(volume, node string) {
-	replica := &longhorn.Replica{ObjectMeta: metav1.ObjectMeta{Name: volume + "-" + node, Namespace: longhornNamespace}}
+	replica := &longhorn.Replica{Name: volume + "-" + node, Namespace: longhornNamespace}
 	replica.Spec.VolumeName = volume
 	replica.Spec.DataEngine = longhorn.DataEngineTypeV1
 	replica.Spec.NodeID = node
@@ -488,7 +488,7 @@ func startManager(onStart ...func(stop func())) client.Client {
 // createNode creates a Kubernetes and a Longhorn node, ready for an hour.
 func createNode(name string) {
 	since := time.Now().Add(-time.Hour).UTC()
-	kubeNode := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	kubeNode := &corev1.Node{Name: name}
 	Expect(k8sClient.Create(ctx, kubeNode)).To(Succeed())
 	// The API server taints new nodes as not ready; only the status matters here.
 	kubeNode.Status.Conditions = []corev1.NodeCondition{{
@@ -506,7 +506,7 @@ func createNode(name string) {
 		return out
 	}
 	node := &longhorn.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: longhornNamespace},
+		Name: name, Namespace: longhornNamespace,
 		Spec: longhorn.NodeSpec{
 			AllowScheduling: true,
 			Disks:           map[string]longhorn.DiskSpec{"disk": {Type: longhorn.DiskTypeFilesystem, AllowScheduling: true, Tags: []string{}}},

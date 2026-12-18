@@ -166,7 +166,7 @@ With the VictoriaMetrics operator, `metrics.vmServiceScrape.enabled` creates the
 
 ## Development
 
-Requires Go 1.26.7 or newer. The tests use envtest and need no cluster.
+Requires Go 1.27.0 or newer. The tests use envtest and need no cluster.
 
 ```bash
 make test

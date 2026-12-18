@@ -10,7 +10,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -247,7 +246,7 @@ func recordMaintenance(policy *shepherdv1alpha1.ReplicaBalancePolicy, m balance.
 // SetupWithManager sets up the controller with the Manager.
 func (r *ReplicaBalancePolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	toPolicy := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
-		return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: policyName}}}
+		return []reconcile.Request{{Name: policyName}}
 	})
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&shepherdv1alpha1.ReplicaBalancePolicy{}).
