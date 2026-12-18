@@ -115,10 +115,9 @@ ENVTEST_VERSION ?= $(shell v='$(call gomodver,sigs.k8s.io/controller-runtime)'; 
   [ -n "$$v" ] || { echo "Set ENVTEST_VERSION manually (controller-runtime replace has no tag)" >&2; exit 1; }; \
   printf '%s\n' "$$v")
 
-#ENVTEST_K8S_VERSION is the version of Kubernetes to use for setting up ENVTEST binaries (i.e. 1.31)
-ENVTEST_K8S_VERSION ?= $(shell v='$(call gomodver,k8s.io/api)'; \
-  [ -n "$$v" ] || { echo "Set ENVTEST_K8S_VERSION manually (k8s.io/api replace has no tag)" >&2; exit 1; }; \
-  printf '%s\n' "$$v" | sed -E 's/^v?[0-9]+\.([0-9]+).*/1.\1/')
+#ENVTEST_K8S_VERSION is the Kubernetes version of the envtest binaries. It is pinned, not derived from k8s.io/api,
+#because the binaries come out after the client libraries. Renovate raises it once the binaries exist.
+ENVTEST_K8S_VERSION ?= 1.37.0
 
 GOLANGCI_LINT_VERSION ?= v2.16.0
 .PHONY: kustomize
