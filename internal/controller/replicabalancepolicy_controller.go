@@ -177,7 +177,8 @@ func (r *ReplicaBalancePolicyReconciler) observe(ctx context.Context, reader cli
 func (r *ReplicaBalancePolicyReconciler) record(ctx context.Context, policy *shepherdv1alpha1.ReplicaBalancePolicy,
 	plan balance.Result, maintenance balance.MaintenanceResult, dryRun bool,
 ) error {
-	old := policy.Status.DeepCopy()
+	before := policy.DeepCopy()
+	old := before.Status.DeepCopy()
 	status := &policy.Status
 
 	status.ObservedGeneration = policy.Generation
@@ -211,7 +212,9 @@ func (r *ReplicaBalancePolicyReconciler) record(ctx context.Context, policy *she
 	if equality.Semantic.DeepEqual(old, status) {
 		return nil
 	}
-	if err := r.Status().Update(ctx, policy); err != nil {
+	// A patch without the resourceVersion: the operator is the only writer of the status, and the
+	// cached policy lags behind its own last write, which made an update fail with a conflict.
+	if err := r.Status().Patch(ctx, policy, client.MergeFrom(before)); err != nil {
 		return err
 	}
 	if status.PlannedMove != nil && !equality.Semantic.DeepEqual(old.PlannedMove, status.PlannedMove) {
