@@ -28,7 +28,7 @@ func started() State {
 
 // addReplica adds the third replica, still being built.
 func addReplica(s *State, node string) {
-	r := longhorn.Replica{ObjectMeta: metav1.ObjectMeta{Name: added}}
+	r := longhorn.Replica{Name: added}
 	r.Spec.VolumeName = moved
 	r.Spec.NodeID = node
 	r.Status.CurrentState = longhorn.InstanceStateRunning

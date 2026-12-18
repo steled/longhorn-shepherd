@@ -40,12 +40,12 @@ func cluster(placement ...[]string) State {
 }
 
 func setting(name, value string) longhorn.Setting {
-	return longhorn.Setting{ObjectMeta: metav1.ObjectMeta{Name: name}, Value: value}
+	return longhorn.Setting{Name: name, Value: value}
 }
 
 func kubeNode(name string, since time.Time) corev1.Node {
 	return corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Name: name,
 		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{
 			Type: corev1.NodeReady, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(since),
 		}}},
@@ -62,7 +62,7 @@ func conditions(since time.Time, types ...string) []longhorn.Condition {
 
 func longhornNode(name string, since time.Time) longhorn.Node {
 	return longhorn.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Name: name,
 		Spec: longhorn.NodeSpec{
 			AllowScheduling: true,
 			Disks:           map[string]longhorn.DiskSpec{"disk": {AllowScheduling: true}},
@@ -78,15 +78,15 @@ func longhornNode(name string, since time.Time) longhorn.Node {
 
 func (s *State) addVolume(name string, nodes ...string) {
 	s.Volumes = append(s.Volumes, longhorn.Volume{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec:       longhorn.VolumeSpec{NumberOfReplicas: len(nodes)},
-		Status:     longhorn.VolumeStatus{State: longhorn.VolumeStateAttached, Robustness: longhorn.VolumeRobustnessHealthy},
+		Name:   name,
+		Spec:   longhorn.VolumeSpec{NumberOfReplicas: len(nodes)},
+		Status: longhorn.VolumeStatus{State: longhorn.VolumeStateAttached, Robustness: longhorn.VolumeRobustnessHealthy},
 	})
-	engine := longhorn.Engine{ObjectMeta: metav1.ObjectMeta{Name: name + "-e"}}
+	engine := longhorn.Engine{Name: name + "-e"}
 	engine.Spec.VolumeName = name
 	engine.Status.ReplicaModeMap = map[string]longhorn.ReplicaMode{}
 	for _, node := range nodes {
-		r := longhorn.Replica{ObjectMeta: metav1.ObjectMeta{Name: name + "-r-" + node}}
+		r := longhorn.Replica{Name: name + "-r-" + node}
 		r.Spec.VolumeName = name
 		r.Spec.NodeID = node
 		r.Spec.HealthyAt = now.Add(-time.Hour).Format(time.RFC3339)
