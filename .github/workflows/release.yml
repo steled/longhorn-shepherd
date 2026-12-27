@@ -1,0 +1,93 @@
+name: 🚀 Release
+
+# main: test, then tag, then release. Pushed tags and manual runs are tested too.
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (e.g. v1.2.3)
+        required: true
+        type: string
+      dry-run:
+        description: Build and package only, publish nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # per ref: a waiting tag or manual run is not dropped by a later push to main
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Is there something to release? Then the tests run in any case.
+  plan:
+    name: plan
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: steled/github-workflows/.github/workflows/semver-tag.yml@b10e4b4e5af300368ae8f5646103908d1952f691 # v1.0.1
+    permissions:
+      contents: write
+    with:
+      dry-run: true
+      # Chart.yaml and the chart README are updated by the release itself
+      # and must not trigger another one.
+      paths: &release-paths |
+        api/
+        cmd/
+        internal/
+        go.mod
+        go.sum
+        docker/Dockerfile
+        helm/longhorn-shepherd/templates/
+        helm/longhorn-shepherd/crds/
+        helm/longhorn-shepherd/files/
+        helm/longhorn-shepherd/values.yaml
+        :(exclude)*_test.go
+
+  test:
+    name: test
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result != 'failure' }}
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+      # pushed tags, manual runs and pending releases are always tested
+      force: ${{ needs.plan.result == 'skipped' || needs.plan.outputs.new-tag != '' }}
+
+  tag:
+    name: tag
+    needs: [plan, test]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.plan.outputs.new-tag != '' }}
+    uses: steled/github-workflows/.github/workflows/semver-tag.yml@b10e4b4e5af300368ae8f5646103908d1952f691 # v1.0.1
+    permissions:
+      contents: write
+    with:
+      paths: *release-paths
+
+  release:
+    name: release
+    needs: [test, tag]
+    # "tag" is skipped for pushed tags and manual runs; a failed one blocks.
+    if: >-
+      !cancelled() && needs.test.result == 'success' &&
+      ((needs.tag.result == 'success' && needs.tag.outputs.new-tag != '') ||
+       (needs.tag.result == 'skipped' &&
+        (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))))
+    uses: steled/github-workflows/.github/workflows/release-image-chart.yml@b10e4b4e5af300368ae8f5646103908d1952f691 # v1.0.1
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: write
+    with:
+      tag: ${{ needs.tag.outputs.new-tag || inputs.tag || github.ref_name }}
+      chart-path: helm/longhorn-shepherd
+      dry-run: ${{ inputs.dry-run || false }}
+    secrets:
+      bot-token: ${{ secrets.RENOVATE_TOKEN }}

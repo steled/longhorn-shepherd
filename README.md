@@ -187,12 +187,13 @@ changing the API or a `+kubebuilder:rbac` marker.
 
 | Workflow | What it does |
 |----------|--------------|
-| Test | lint, tests, chart lint and an image build on pull requests and `main` |
+| CI | lint, tests, chart lint and an image build on pull requests and before a release |
 | Commitlint | checks that commits follow [Conventional Commits](https://www.conventionalcommits.org/) |
-| Auto Release | runs the tests and then tags a new version when code, image or chart change on `main` (not for documentation, tests or workflows alone); `feat` raises the minor version, `!` the major, anything else the patch |
-| Release | pushes image and chart to GHCR and creates the GitHub release |
+| Release | on `main`: runs the tests, then tags a new version when code, image or chart changed (not for documentation, tests or workflows alone; `feat` raises the minor version, `!` the major, anything else the patch), pushes image and chart to GHCR and creates the GitHub release |
 | Renovate | weekly dependency updates |
 | Renovate Manifests | adds regenerated files to Renovate's pull requests |
+
+The workflows call the shared ones in [steled/github-workflows](https://github.com/steled/github-workflows).
 
 ## License
 

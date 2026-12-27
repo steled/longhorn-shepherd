@@ -1,0 +1,152 @@
+name: 🧪 CI
+
+# No path filters here: "✅ CI" has to report on every PR, so that it can be required.
+# The expensive jobs are skipped unless relevant files changed.
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+      force:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: changes
+    uses: steled/github-workflows/.github/workflows/changes.yml@b10e4b4e5af300368ae8f5646103908d1952f691 # v1.0.1
+    with:
+      ref: ${{ inputs.ref }}
+      force: ${{ inputs.force || false }}
+      paths: |
+        api/
+        cmd/
+        internal/
+        config/
+        helm/
+        go.mod
+        go.sum
+        Makefile
+        .custom-gcl.yml
+        .golangci.yml
+        docker/Dockerfile
+        .dockerignore
+        .github/workflows/ci.yml
+
+  lint:
+    name: Lint
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Lint Dockerfile with hadolint
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: docker/Dockerfile
+          failure-threshold: warning
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # builds golangci-lint with the plugin from .custom-gcl.yml
+      - name: Run golangci-lint
+        run: make lint
+
+  helm-lint:
+    name: Helm Lint
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Setup Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Lint Helm chart
+        run: helm lint helm/longhorn-shepherd
+
+      - name: Helm template
+        run: |
+          helm template longhorn-shepherd helm/longhorn-shepherd
+          helm template longhorn-shepherd helm/longhorn-shepherd \
+            --set longhornNamespace=longhorn-system --set policy.enabled=false
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run tests
+        run: make test
+
+      # "make test" regenerates, so any difference was not committed
+      - name: Check that generated files are up to date
+        run: |
+          git add --intent-to-add api config helm
+          git diff --exit-code
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: cover.out
+
+  image:
+    name: Build image
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image without pushing
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: false
+
+  ci:
+    name: ✅ CI
+    if: always()
+    needs: [changes, lint, helm-lint, test, image]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if a job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
