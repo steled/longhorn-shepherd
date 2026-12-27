@@ -30,7 +30,7 @@
 ## Commit-Format
 
 [Conventional Commits](https://www.conventionalcommits.org/), Englisch. Der Prefix bestimmt das Release,
-sobald Code, Image oder Chart geändert sind (Pfade siehe `.github/workflows/auto-release.yaml`). Reine Doku-,
+sobald Code, Image oder Chart geändert sind (Pfade siehe `.github/workflows/release.yml`). Reine Doku-,
 Test- oder Workflow-Änderungen erzeugen kein Release:
 
 | Prefix | Auswirkung |

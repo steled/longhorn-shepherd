@@ -1,0 +1,16 @@
+name: 🤖 Renovate
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 2 * * 5'
+
+permissions:
+  contents: read
+
+jobs:
+  renovate:
+    name: renovate
+    uses: steled/github-workflows/.github/workflows/renovate.yml@b10e4b4e5af300368ae8f5646103908d1952f691 # v1.0.1
+    secrets:
+      token: ${{ secrets.RENOVATE_TOKEN }}
