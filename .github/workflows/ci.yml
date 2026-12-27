@@ -1,6 +1,6 @@
 name: 🧪 CI
 
-# No path filters here: "✅ CI" is a required check and has to report on every PR.
+# No path filters here: "✅ CI" has to report on every PR, so that it can be required.
 # The expensive jobs are skipped unless relevant files changed.
 on:
   pull_request:
