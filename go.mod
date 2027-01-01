@@ -6,8 +6,8 @@ toolchain go1.27.5
 
 require (
 	github.com/longhorn/longhorn-manager v1.13.0
-	github.com/onsi/ginkgo/v2 v2.40.5
-	github.com/onsi/gomega v1.47.6
+	github.com/onsi/ginkgo/v2 v2.41.1
+	github.com/onsi/gomega v1.47.7
 	github.com/prometheus/client_golang v1.25.0
 	k8s.io/api v0.38.0
 	k8s.io/apimachinery v0.38.0
